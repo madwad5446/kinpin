@@ -445,7 +445,9 @@ function renderCircle() {
       <div class="row"><div class="ico">🔔</div><div class="grow">Alert notifications<div class="sub" id="pushSub">${'PushManager' in window ? 'Tap to turn on' : (IOS && !STANDALONE ? 'Add Kinpin to your Home Screen first' : 'Not supported here')}</div></div>
         <button class="btn small" id="pushBtn" ${'PushManager' in window ? '' : 'disabled'}>Turn on</button></div>
     </div>
-    ${IOS ? `<div class="note">On iPhone, web apps cannot share location in the background. Open Kinpin now and then to update your spot. You still get every alert.${STANDALONE ? '' : ' Tap Share ⬆️ then <b>Add to Home Screen</b> for notifications.'}</div>` : ''}`;
+    ${IOS ? `<div class="card" style="margin-top:12px">
+      <button class="row" id="otBtn"><div class="ico">🌙</div><div class="grow">Share with the screen off<div class="sub">${ls.get('kinpin.ot') ? 'Set up with OwnTracks · tap to see steps again' : 'Free, one-time setup with the OwnTracks app'}</div></div><span class="chev">›</span></button></div>
+      ${STANDALONE ? '' : '<div class="note">Tap Share ⬆️ then <b>Add to Home Screen</b>, and open Kinpin from there to get alert notifications.</div>'}` : ''}`;
   }
 
   // members
@@ -501,6 +503,7 @@ function wireCircle() {
     ws.classList.toggle('on', on); refreshShareChip();
   };
   const pb = $('#pushBtn'); if (pb) pb.onclick = turnOnPush;
+  const ot = $('#otBtn'); if (ot) ot.onclick = ownTracksSheet;
   if (!NATIVE && 'PushManager' in window) pushState();
   B.querySelectorAll('[data-mem]').forEach(b => b.onclick = () => { if (S.me.role === 'admin' && b.dataset.mem !== S.me.id) memberSheet(memberById(b.dataset.mem)); });
   const inv = $('#invBtn'); if (inv) inv.onclick = inviteSheet;
@@ -585,6 +588,41 @@ async function shareText(text) {
   if (NATIVE && NATIVE.share) return NATIVE.share(text);
   if (navigator.share) { try { await navigator.share({ text }); } catch (e) { /* cancelled */ } return; }
   try { await navigator.clipboard.writeText(text); toast('Invite copied'); } catch (e) { prompt('Copy this invite', text); }
+}
+
+// ---------- iPhone background sharing through the free OwnTracks app ----------
+const OWNTRACKS_STORE = 'https://apps.apple.com/app/owntracks/id692424691';
+function ownTracksUrl() { return KINPIN.url.replace(/\/+$/, '') + '/functions/v1/owntracks?key=' + deviceKey(); }
+function ownTracksConfigLink() {
+  const cfg = {
+    _type: 'configuration', mode: 3, url: ownTracksUrl(), auth: false,
+    tid: (S.me?.name || 'KP').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || 'KP',
+    monitoring: 1, locatorDisplacement: 100, locatorInterval: 300, extendedData: true,
+  };
+  const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(cfg))));
+  return 'owntracks:///config?inline=' + encodeURIComponent(b64);
+}
+async function ownTracksSheet() {
+  if (!(await ensureDevice())) return;
+  openSheet(`<h3>🌙 Share with the screen off</h3>
+    <p style="color:var(--soft)">iPhone does not let web apps use location in the background. The free OwnTracks app can, and it sends your location only to Kinpin. It has no ads and collects no data.</p>
+    <div class="card" style="margin-top:12px">
+      <button class="row" id="ot1"><div class="ico">1</div><div class="grow">Install OwnTracks<div class="sub">Free on the App Store</div></div><span class="chev">›</span></button>
+      <button class="row" id="ot2"><div class="ico">2</div><div class="grow">Connect it to Kinpin<div class="sub">Opens OwnTracks and fills in your settings. Tap <b>OK</b> if it asks.</div></div><span class="chev">›</span></button>
+      <div class="row"><div class="ico">3</div><div class="grow">Allow location "Always"<div class="sub">When OwnTracks asks, or in Settings → OwnTracks → Location → <b>Always</b>, with Precise Location on</div></div></div>
+      <div class="row"><div class="ico">4</div><div class="grow">Leave OwnTracks alone<div class="sub">It updates Kinpin when you move about a third of a mile. For a detailed trail on a drive, tap the mode button in OwnTracks and pick <b>Move</b> (uses more battery).</div></div></div>
+    </div>
+    <h2>Set it up by hand instead</h2>
+    <p style="color:var(--soft);font-size:14px">In OwnTracks: ⓘ → Settings → Mode <b>HTTP</b>, then paste this into URL. Keep it private: it lets a phone post as you.</p>
+    <div class="btns"><button class="btn ghost" id="otCopy">Copy my OwnTracks URL</button></div>`, el => {
+    el.querySelector('#ot1').onclick = () => openUrl(OWNTRACKS_STORE);
+    el.querySelector('#ot2').onclick = () => { ls.set('kinpin.ot', '1'); location.href = ownTracksConfigLink(); };
+    el.querySelector('#otCopy').onclick = async () => {
+      ls.set('kinpin.ot', '1');
+      try { await navigator.clipboard.writeText(ownTracksUrl()); toast('Copied. Paste it into OwnTracks → Settings → URL'); }
+      catch (e) { prompt('Copy this into OwnTracks → Settings → URL', ownTracksUrl()); }
+    };
+  });
 }
 
 // ---------- push (iPhone / browsers) ----------

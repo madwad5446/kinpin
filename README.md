@@ -3,7 +3,7 @@
 Your people, pinned. A family location app: a live map of your circle, alerts when people arrive or leave places, speed and low-battery alerts, curfews, check-ins, an SOS button and crash detection.
 
 - **Android:** the Kinpin app (APK) shares location in the background and shows alerts as notifications.
-- **iPhone:** the web app at https://madwad5446.github.io/kinpin/ (Add to Home Screen). It shows the map and gets push alerts, but iPhone only shares location while Kinpin is open on screen.
+- **iPhone:** the web app at https://madwad5446.github.io/kinpin/ (Add to Home Screen). It shows the map and gets push alerts. To share location with the screen off, iPhones also use the free OwnTracks app, which sends location only to Kinpin.
 
 ## Install on Android
 
@@ -22,6 +22,7 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 1. Open https://madwad5446.github.io/kinpin/ in Safari (or scan an invite QR code).
 2. Tap Share ⬆️ → **Add to Home Screen**, then open Kinpin from the Home Screen.
 3. Join with the invite code, then **Circle → Alert notifications → Turn on**.
+4. For sharing with the screen off: **Circle → Share with the screen off**, install OwnTracks, tap **Connect it to Kinpin**, and allow location **Always**. OwnTracks updates after moving about a third of a mile (Significant mode), or often in Move mode.
 
 ## One-time server setup
 
@@ -29,7 +30,8 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 2. **Anonymous sign-ins:** check that **Authentication → Sign In / Providers → Allow anonymous sign-ins** is on.
 3. **Curfews:** if the SQL run printed a notice about pg_cron, turn on **pg_cron** under **Database → Extensions** and run `setup.sql` again.
 4. **iPhone push:** deploy `supabase/functions/notify/index.ts` as an Edge Function named `notify`, with **Verify JWT** turned off. Turn on **pg_net** under **Database → Extensions** if it is not on.
-5. **GitHub Pages:** **Settings → Pages → Deploy from a branch → main / docs**.
+5. **iPhone background sharing:** deploy `supabase/functions/owntracks/index.ts` as an Edge Function named `owntracks`, with **Verify JWT** turned off.
+6. **GitHub Pages:** **Settings → Pages → Deploy from a branch → main / docs**.
 
 ## How it works
 
@@ -50,3 +52,4 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 - `android/`: the Android app: WebView screen, background location service, alerts and crash countdown
 - `supabase/setup.sql`: tables, security rules, alert logic and the curfew schedule
 - `supabase/functions/notify/`: sends alerts as push notifications to iPhones
+- `supabase/functions/owntracks/`: takes background location from the OwnTracks iPhone app
