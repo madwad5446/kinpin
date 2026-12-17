@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kinpin</title>
+<meta name="description" content="See where your family is, get alerts when they arrive, leave, speed or need help.">
+<meta name="theme-color" content="#14213D">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Kinpin">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{
+  --navy:#14213D; --navy2:#22335A; --coral:#F2545B; --coral2:#D93D45; --sun:#FCA311;
+  --bg:#F6F4EF; --card:#FFFFFF; --ink:#14213D; --soft:#66708A; --line:#E6E2D8; --chip:#EFECE4;
+  --green:#2A9D8F; --r:18px;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --safe-b:env(safe-area-inset-bottom); --safe-t:env(safe-area-inset-top);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 var(--font);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input,select{font:inherit;color:var(--ink)}
+h1,h2,h3,p{margin:0}
+.hidden{display:none!important}
+
+/* ---------- map ---------- */
+#map{position:fixed;inset:0;bottom:calc(64px + var(--safe-b));z-index:1;background:#dfe6e9}
+.leaflet-control-attribution{font-size:10px}
+.pin{width:46px;height:46px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);border:3px solid #fff;
+  box-shadow:0 3px 10px rgba(0,0,0,.3);display:flex;align-items:center;justify-content:center}
+.pin span{transform:rotate(45deg);color:#fff;font-weight:800;font-size:18px}
+.pin.stale{filter:grayscale(.7);opacity:.8}
+.pin-wrap{position:relative}
+.pin-bat{position:absolute;left:30px;top:-6px;background:#fff;border-radius:8px;font-size:10px;font-weight:700;
+  padding:1px 4px;box-shadow:0 1px 4px rgba(0,0,0,.25);white-space:nowrap}
+.pin-bat.low{color:var(--coral2)}
+.place-label{background:rgba(255,255,255,.92);border-radius:10px;padding:2px 7px;font-size:12px;font-weight:600;
+  white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.2)}
+
+/* ---------- top bar ---------- */
+#top{position:fixed;left:0;right:0;top:0;z-index:20;padding:calc(10px + var(--safe-t)) 12px 0;display:flex;gap:8px;
+  align-items:center;pointer-events:none}
+#top>*{pointer-events:auto}
+#circleBtn{background:var(--navy);color:#fff;border-radius:999px;padding:9px 14px 9px 10px;display:flex;gap:8px;
+  align-items:center;font-weight:700;box-shadow:0 4px 14px rgba(20,33,61,.3);max-width:70%}
+#circleBtn .logo{width:24px;height:24px}
+#circleBtn .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shareDot{margin-left:auto;background:#fff;border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;
+  box-shadow:0 2px 10px rgba(0,0,0,.15);display:flex;align-items:center;gap:6px}
+#shareDot i{width:9px;height:9px;border-radius:50%;background:#aaa;display:inline-block}
+#shareDot.on i{background:var(--green)} #shareDot.warn i{background:var(--sun)} #shareDot.off i{background:var(--coral)}
+
+/* ---------- floating actions ---------- */
+#fab{position:fixed;right:12px;z-index:15;display:flex;flex-direction:column;gap:10px;align-items:flex-end;
+  bottom:calc(64px + var(--safe-b) + var(--sheet-h, 170px) + 12px);transition:bottom .25s}
+.fbtn{width:50px;height:50px;border-radius:50%;background:#fff;box-shadow:0 3px 12px rgba(0,0,0,.22);
+  display:flex;align-items:center;justify-content:center;font-size:22px}
+#sosBtn{width:62px;height:62px;background:var(--coral);color:#fff;font-weight:900;font-size:17px;letter-spacing:.5px;
+  position:relative;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+#sosBtn .fill{position:absolute;inset:0;background:var(--coral2);transform:scaleY(0);transform-origin:bottom;border-radius:50%}
+#sosBtn.hold .fill{transform:scaleY(1);transition:transform 2s linear}
+#sosBtn b{position:relative}
+
+/* ---------- people sheet ---------- */
+#people{position:fixed;left:0;right:0;bottom:calc(64px + var(--safe-b));z-index:10;background:var(--card);
+  border-radius:22px 22px 0 0;box-shadow:0 -6px 24px rgba(0,0,0,.12);max-height:62vh;display:flex;flex-direction:column}
+#people .grab{padding:8px 0 4px;display:flex;justify-content:center}
+#people .grab i{width:40px;height:5px;border-radius:3px;background:var(--line)}
+#peopleList{overflow:auto;padding:0 8px 8px}
+.person{display:flex;gap:12px;align-items:center;padding:10px 8px;border-radius:14px;width:100%;text-align:left}
+.person:active{background:var(--chip)}
+.av{width:44px;height:44px;border-radius:50%;flex:none;color:#fff;font-weight:800;display:flex;align-items:center;
+  justify-content:center;font-size:18px}
+.person .info{flex:1;min-width:0}
+.person .nm{font-weight:700}
+.person .st{color:var(--soft);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.person .st.drive{color:var(--navy2);font-weight:600}
+.person .bat{font-size:13px;color:var(--soft);text-align:right;flex:none}
+.person .bat.low{color:var(--coral2);font-weight:700}
+.tag{display:inline-block;font-size:11px;font-weight:700;background:var(--chip);color:var(--soft);border-radius:6px;
+  padding:1px 6px;margin-left:6px;vertical-align:2px}
+
+/* ---------- pages ---------- */
+.page{position:fixed;inset:0;bottom:calc(64px + var(--safe-b));z-index:30;background:var(--bg);overflow:auto;
+  padding:calc(16px + var(--safe-t)) 16px 24px}
+.page h1{font-size:28px;font-weight:800;margin:6px 4px 14px}
+.page h2{font-size:15px;text-transform:uppercase;letter-spacing:.6px;color:var(--soft);margin:22px 6px 8px}
+.card{background:var(--card);border-radius:var(--r);padding:4px 0;box-shadow:0 1px 3px rgba(0,0,0,.05)}
+.row{display:flex;align-items:center;gap:12px;padding:12px 14px;width:100%;text-align:left;min-height:54px}
+.row+.row{border-top:1px solid var(--line)}
+.row .grow{flex:1;min-width:0}
+.row .sub{color:var(--soft);font-size:14px}
+.row .ico{width:36px;height:36px;border-radius:10px;background:var(--chip);display:flex;align-items:center;
+  justify-content:center;font-size:18px;flex:none}
+.row .chev{color:var(--soft)}
+.empty{color:var(--soft);text-align:center;padding:26px 16px}
+.alert-row .ico.sos,.alert-row .ico.crash{background:#FDE3E4}
+.alert-row .ico.speed,.alert-row .ico.curfew,.alert-row .ico.battery{background:#FFF1D6}
+.alert-row .ico.arrive,.alert-row .ico.checkin,.alert-row .ico.ok{background:#DDF3EF}
+.alert-row.urgent .grow b{color:var(--coral2)}
+
+/* ---------- buttons & forms ---------- */
+.btn{display:block;width:100%;background:var(--navy);color:#fff;font-weight:700;border-radius:14px;padding:14px;
+  text-align:center}
+.btn.coral{background:var(--coral)} .btn.ghost{background:var(--chip);color:var(--ink)}
+.btn.small{display:inline-block;width:auto;padding:8px 14px;border-radius:10px;font-size:14px}
+.btn:disabled{opacity:.5}
+.btns{display:flex;gap:10px;margin-top:14px} .btns .btn{flex:1}
+label.f{display:block;margin:12px 0 4px;font-weight:600;font-size:14px;color:var(--soft)}
+.in{width:100%;border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:12px;outline:none}
+.in:focus{border-color:var(--navy2)}
+.colors{display:flex;gap:8px;flex-wrap:wrap}
+.colors button{width:36px;height:36px;border-radius:50%;border:3px solid transparent}
+.colors button.on{border-color:var(--ink)}
+.days{display:flex;gap:6px} .days button{flex:1;padding:9px 0;border-radius:10px;background:var(--chip);font-weight:700;font-size:14px}
+.days button.on{background:var(--navy);color:#fff}
+.icons{display:flex;gap:6px;flex-wrap:wrap} .icons button{font-size:22px;width:42px;height:42px;border-radius:10px;background:var(--chip)}
+.icons button.on{background:var(--navy)}
+.switch{position:relative;width:50px;height:30px;border-radius:15px;background:#ccc;flex:none;transition:background .2s}
+.switch::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:left .2s}
+.switch.on{background:var(--green)} .switch.on::after{left:23px}
+.note{background:#FFF6E0;border-radius:14px;padding:12px 14px;font-size:14px;margin:10px 0}
+.note.red{background:#FDE3E4}
+.code{font-size:40px;font-weight:800;letter-spacing:8px;text-align:center;margin:10px 0}
+#qr{display:flex;justify-content:center} #qr img{width:180px;height:180px;image-rendering:pixelated}
+
+/* ---------- modal sheet ---------- */
+#scrim{position:fixed;inset:0;background:rgba(10,15,30,.45);z-index:60}
+#sheet{position:fixed;left:0;right:0;bottom:0;z-index:61;background:var(--bg);border-radius:22px 22px 0 0;
+  max-height:88vh;overflow:auto;padding:10px 18px calc(22px + var(--safe-b));max-width:640px;margin:0 auto}
+#sheet .grab{display:flex;justify-content:center;padding-bottom:8px} #sheet .grab i{width:40px;height:5px;border-radius:3px;background:var(--line)}
+#sheet h2{font-size:15px;text-transform:uppercase;letter-spacing:.6px;color:var(--soft);margin:18px 2px 8px}
+#sheet h3{font-size:21px;font-weight:800;margin:4px 0 6px}
+
+/* ---------- tab bar ---------- */
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--card);border-top:1px solid var(--line);
+  display:flex;padding-bottom:var(--safe-b);height:calc(64px + var(--safe-b))}
+#tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
+  font-size:11px;font-weight:600;color:var(--soft);position:relative}
+#tabs button .i{font-size:22px;line-height:1}
+#tabs button.on{color:var(--navy)}
+#tabs .badge{position:absolute;top:8px;left:50%;margin-left:6px;background:var(--coral);color:#fff;border-radius:9px;
+  font-size:11px;min-width:18px;height:18px;padding:0 5px;display:flex;align-items:center;justify-content:center}
+
+/* ---------- place picker ---------- */
+#crosshair{position:fixed;left:50%;top:42%;z-index:25;transform:translate(-50%,-100%);font-size:40px;pointer-events:none}
+#pickBar{position:fixed;left:12px;right:12px;bottom:calc(76px + var(--safe-b));z-index:26;background:var(--card);
+  border-radius:var(--r);padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+
+/* ---------- welcome ---------- */
+#welcome{position:fixed;inset:0;z-index:80;background:var(--navy);color:#fff;overflow:auto;
+  padding:calc(40px + var(--safe-t)) 24px calc(30px + var(--safe-b))}
+#welcome .inner{max-width:420px;margin:0 auto}
+#welcome .big{width:96px;height:96px;margin:0 auto 10px;display:block}
+#welcome h1{font-size:40px;font-weight:900;text-align:center;letter-spacing:-.5px}
+#welcome .tag2{text-align:center;opacity:.8;margin-bottom:30px}
+#welcome .panel{background:rgba(255,255,255,.08);border-radius:20px;padding:18px;margin-bottom:14px}
+#welcome label.f{color:rgba(255,255,255,.75)}
+#welcome .in{background:rgba(255,255,255,.95)}
+#welcome .btn{background:var(--coral)} #welcome .btn.ghost{background:rgba(255,255,255,.14);color:#fff}
+#welcome .colors button.on{border-color:#fff}
+
+#toast{position:fixed;left:50%;top:calc(64px + var(--safe-t));transform:translateX(-50%);z-index:90;background:var(--navy);
+  color:#fff;padding:10px 16px;border-radius:12px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.25);max-width:90vw;text-align:center}
+#banner{position:fixed;left:12px;right:12px;top:calc(62px + var(--safe-t));z-index:16;background:var(--coral);color:#fff;
+  border-radius:14px;padding:12px 14px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.25);display:flex;gap:10px;align-items:center}
+#banner .grow{flex:1}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top" class="hidden">
+  <button id="circleBtn"><img class="logo" src="icons/pin.svg" alt=""><span class="nm" id="circleName">Kinpin</span><span>▾</span></button>
+  <button id="shareDot"><i></i><span id="shareTxt">Sharing</span></button>
+</div>
+<div id="banner" class="hidden"></div>
+
+<div id="fab" class="hidden">
+  <button class="fbtn" id="fitBtn" title="Show everyone">👪</button>
+  <button class="fbtn" id="checkBtn" title="Check in">✅</button>
+  <button class="fbtn" id="sosBtn" title="Hold for SOS"><span class="fill"></span><b>SOS</b></button>
+</div>
+
+<div id="people" class="hidden">
+  <button class="grab" id="peopleGrab" aria-label="Expand"><i></i></button>
+  <div id="peopleList"></div>
+</div>
+
+<section class="page hidden" id="pg-alerts"><h1>Alerts</h1><div id="alertList"></div></section>
+<section class="page hidden" id="pg-places"><h1>Places</h1><div id="placesBody"></div></section>
+<section class="page hidden" id="pg-circle"><h1 id="circleTitle">Circle</h1><div id="circleBody"></div></section>
+
+<nav id="tabs" class="hidden">
+  <button data-tab="map" class="on"><span class="i">🗺️</span>Map</button>
+  <button data-tab="alerts"><span class="i">🔔</span>Alerts<span class="badge hidden" id="alertBadge"></span></button>
+  <button data-tab="places"><span class="i">📍</span>Places</button>
+  <button data-tab="circle"><span class="i">👪</span>Circle</button>
+</nav>
+
+<div id="crosshair" class="hidden">📍</div>
+<div id="pickBar" class="hidden"></div>
+
+<div id="welcome" class="hidden"><div class="inner" id="welcomeInner"></div></div>
+<div id="scrim" class="hidden"></div>
+<div id="sheet" class="hidden"></div>
+<div id="toast" class="hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
