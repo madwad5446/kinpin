@@ -21,8 +21,15 @@ create table if not exists public.members (
   user_id uuid not null,
   name text not null check (char_length(name) between 1 and 40),
   color text not null default '#2E86AB',
-  role text not null default 'member' check (role in ('admin','member')),
+  role text not null default 'member' check (role in ('head','member')),   -- head = Head of Household
   paused boolean not null default false,
+  pause_locked boolean not null default false,   -- a Head turned off pausing for this person
+  can_invite boolean not null default false,
+  can_remove boolean not null default false,
+  can_places boolean not null default false,     -- places and curfews
+  can_settings boolean not null default false,   -- circle name, speed limit
+  can_visibility boolean not null default false, -- who can see who
+  can_history boolean not null default false,    -- see other people's trails
   created_at timestamptz not null default now(),
   unique (circle_id, user_id)
 );
@@ -31,7 +38,7 @@ create table if not exists public.invites (
   id uuid primary key default gen_random_uuid(),
   circle_id uuid not null references public.circles(id) on delete cascade,
   code text not null unique,
-  role text not null default 'member' check (role in ('admin','member')),
+  role text not null default 'member' check (role in ('head','member')),
   created_by uuid not null,
   created_at timestamptz not null default now(),
   used_at timestamptz,
@@ -123,6 +130,34 @@ create table if not exists public.alerts (
 );
 create index if not exists alerts_circle_id on public.alerts(circle_id, id);
 
+-- "viewer cannot see target" rules. Heads always see everyone.
+create table if not exists public.hidden_from (
+  circle_id uuid not null references public.circles(id) on delete cascade,
+  viewer_id uuid not null references public.members(id) on delete cascade,
+  target_id uuid not null references public.members(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (viewer_id, target_id),
+  check (viewer_id <> target_id)
+);
+
+-- Upgrades from the first version (admin -> Head of Household, new permission columns)
+alter table public.members add column if not exists pause_locked boolean not null default false;
+alter table public.members add column if not exists can_invite boolean not null default false;
+alter table public.members add column if not exists can_remove boolean not null default false;
+alter table public.members add column if not exists can_places boolean not null default false;
+alter table public.members add column if not exists can_settings boolean not null default false;
+alter table public.members add column if not exists can_visibility boolean not null default false;
+alter table public.members add column if not exists can_history boolean not null default false;
+do $$
+begin
+  alter table public.members drop constraint if exists members_role_check;
+  update public.members set role = 'head' where role = 'admin';
+  alter table public.members add constraint members_role_check check (role in ('head','member'));
+  alter table public.invites drop constraint if exists invites_role_check;
+  update public.invites set role = 'head' where role = 'admin';
+  alter table public.invites add constraint invites_role_check check (role in ('head','member'));
+end $$;
+
 create table if not exists public.push_subscriptions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid(),
@@ -146,6 +181,7 @@ grant update on public.circles to authenticated;
 grant update, delete on public.members to authenticated;
 grant insert, update, delete on public.places, public.curfews to authenticated;
 grant select, insert, delete on public.push_subscriptions to authenticated;
+grant select, insert, delete on public.hidden_from to authenticated;
 revoke all on public.invites, public.devices, public.app_secrets from anon, authenticated;
 grant all on all tables in schema public to service_role;
 grant usage, select on all sequences in schema public to service_role;
@@ -157,9 +193,37 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from members where circle_id = cid and user_id = auth.uid());
 $$;
 
-create or replace function public.is_admin(cid uuid) returns boolean
+create or replace function public.is_head(cid uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from members where circle_id = cid and user_id = auth.uid() and role = 'admin');
+  select exists (select 1 from members where circle_id = cid and user_id = auth.uid() and role = 'head');
+$$;
+create or replace function public.is_admin(cid uuid) returns boolean
+language sql stable security definer set search_path = public as $$ select is_head(cid); $$;
+
+-- Heads have every permission; others only what a Head gave them.
+create or replace function public.has_perm(cid uuid, perm text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members m where m.circle_id = cid and m.user_id = auth.uid() and (
+    m.role = 'head' or case perm
+      when 'invite' then m.can_invite when 'remove' then m.can_remove when 'places' then m.can_places
+      when 'settings' then m.can_settings when 'visibility' then m.can_visibility when 'history' then m.can_history
+      else false end));
+$$;
+
+-- Can the signed-in person see this member's location? (always yourself; Heads see everyone)
+create or replace function public.can_see(target uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members t join members v on v.circle_id = t.circle_id and v.user_id = auth.uid()
+    where t.id = target and (v.id = t.id or v.role = 'head'
+      or not exists (select 1 from hidden_from h where h.viewer_id = v.id and h.target_id = t.id)));
+$$;
+
+-- Trails need the "See trails" permission as well.
+create or replace function public.can_see_trail(target uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members t join members v on v.circle_id = t.circle_id and v.user_id = auth.uid()
+    where t.id = target and (v.id = t.id or v.role = 'head'
+      or (v.can_history and not exists (select 1 from hidden_from h where h.viewer_id = v.id and h.target_id = t.id))));
 $$;
 
 create or replace function public.dist_m(lat1 double precision, lng1 double precision,
@@ -189,61 +253,87 @@ alter table public.member_places enable row level security;
 alter table public.curfews enable row level security;
 alter table public.alerts enable row level security;
 alter table public.push_subscriptions enable row level security;
+alter table public.hidden_from enable row level security;
 alter table public.app_secrets enable row level security;
 
 drop policy if exists c_select on public.circles;
 drop policy if exists c_update on public.circles;
 create policy c_select on public.circles for select using (is_member(id));
-create policy c_update on public.circles for update using (is_admin(id)) with check (is_admin(id));
+create policy c_update on public.circles for update using (has_perm(id, 'settings')) with check (has_perm(id, 'settings'));
 
 drop policy if exists m_select on public.members;
 drop policy if exists m_update on public.members;
 drop policy if exists m_delete on public.members;
 create policy m_select on public.members for select using (is_member(circle_id));
--- you can edit yourself (name, color, pause); an admin can edit anyone
+-- you can edit your own name, color and pause; Heads can edit anyone (checked again in members_guard)
 create policy m_update on public.members for update
-  using (user_id = auth.uid() or is_admin(circle_id))
-  with check (user_id = auth.uid() or is_admin(circle_id));
-create policy m_delete on public.members for delete using (is_admin(circle_id) and user_id <> auth.uid());
+  using (user_id = auth.uid() or is_head(circle_id))
+  with check (user_id = auth.uid() or is_head(circle_id));
+-- removing people needs the permission; only Heads can remove a Head
+create policy m_delete on public.members for delete
+  using (has_perm(circle_id, 'remove') and user_id <> auth.uid() and (role <> 'head' or is_head(circle_id)));
 
 drop policy if exists p_select on public.positions;
-create policy p_select on public.positions for select using (is_member(circle_id));
+create policy p_select on public.positions for select using (can_see(member_id));
 drop policy if exists h_select on public.history;
-create policy h_select on public.history for select using (is_member(circle_id));
+create policy h_select on public.history for select using (can_see_trail(member_id));
 drop policy if exists a_select on public.alerts;
-create policy a_select on public.alerts for select using (is_member(circle_id));
+-- SOS and crash alerts always reach everyone in the circle, for safety
+create policy a_select on public.alerts for select using (is_member(circle_id)
+  and (member_id is null or kind in ('sos','crash') or can_see(member_id)));
 
 drop policy if exists mp_select on public.member_places;
-create policy mp_select on public.member_places for select
-  using (exists (select 1 from members m where m.id = member_id and is_member(m.circle_id)));
+create policy mp_select on public.member_places for select using (can_see(member_id));
 
 drop policy if exists pl_select on public.places;
 drop policy if exists pl_write on public.places;
 create policy pl_select on public.places for select using (is_member(circle_id));
-create policy pl_write on public.places for all using (is_member(circle_id)) with check (is_member(circle_id));
+create policy pl_write on public.places for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
 
 drop policy if exists cf_select on public.curfews;
 drop policy if exists cf_write on public.curfews;
 create policy cf_select on public.curfews for select using (is_member(circle_id));
-create policy cf_write on public.curfews for all using (is_admin(circle_id)) with check (is_admin(circle_id));
+create policy cf_write on public.curfews for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
+
+drop policy if exists hf_select on public.hidden_from;
+drop policy if exists hf_insert on public.hidden_from;
+drop policy if exists hf_delete on public.hidden_from;
+create policy hf_select on public.hidden_from for select using (is_member(circle_id));
+create policy hf_insert on public.hidden_from for insert with check (has_perm(circle_id, 'visibility'));
+create policy hf_delete on public.hidden_from for delete using (has_perm(circle_id, 'visibility'));
 
 drop policy if exists ps_own on public.push_subscriptions;
 create policy ps_own on public.push_subscriptions for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- Members cannot change their own role, move circles or swap accounts.
+-- Only Heads change roles, permissions and pause locks. Locked members cannot pause.
 create or replace function public.members_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
+declare head boolean;
 begin
   if new.circle_id <> old.circle_id or new.user_id <> old.user_id then
     raise exception 'Not allowed';
   end if;
-  if new.role <> old.role and not is_admin(old.circle_id) then
-    raise exception 'Only an admin can change roles';
+  if auth.uid() is null then return new; end if;   -- server / SQL editor
+  head := is_head(old.circle_id);
+  if not head then
+    if (new.role, new.pause_locked, new.can_invite, new.can_remove, new.can_places,
+        new.can_settings, new.can_visibility, new.can_history)
+       is distinct from (old.role, old.pause_locked, old.can_invite, old.can_remove, old.can_places,
+        old.can_settings, old.can_visibility, old.can_history) then
+      raise exception 'Only a Head of Household can change roles and permissions';
+    end if;
+    if old.user_id <> auth.uid() then raise exception 'Not allowed'; end if;
+    if new.paused and not old.paused and old.pause_locked then
+      raise exception 'Your Head of Household has turned off pausing for you';
+    end if;
+  elsif old.user_id <> auth.uid() and new.paused and not old.paused then
+    raise exception 'Only they can pause their own location';
   end if;
-  if new.role = 'member' and old.role = 'admin'
-     and (select count(*) from members where circle_id = old.circle_id and role = 'admin') = 1 then
-    raise exception 'A circle needs at least one admin';
+  if new.pause_locked and new.paused then new.paused := false; end if;
+  if old.role = 'head' and new.role <> 'head'
+     and (select count(*) from members where circle_id = old.circle_id and role = 'head') = 1 then
+    raise exception 'A circle needs at least one Head of Household';
   end if;
   return new;
 end $$;
@@ -265,6 +355,20 @@ drop trigger if exists curfews_guard_trg on public.curfews;
 create trigger curfews_guard_trg before insert or update on public.curfews
   for each row execute function public.curfews_guard();
 
+-- Hide rules must name two people in the same circle.
+create or replace function public.hidden_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from members where id = new.viewer_id and circle_id = new.circle_id)
+     or not exists (select 1 from members where id = new.target_id and circle_id = new.circle_id) then
+    raise exception 'Both people must be in this circle';
+  end if;
+  return new;
+end $$;
+drop trigger if exists hidden_guard_trg on public.hidden_from;
+create trigger hidden_guard_trg before insert on public.hidden_from
+  for each row execute function public.hidden_guard();
+
 -- ---------- Circle and invite functions ----------
 
 create or replace function public.create_circle(p_name text, p_member_name text, p_color text, p_tz text)
@@ -276,7 +380,7 @@ begin
     values (trim(p_name), auth.uid(), coalesce(nullif(p_tz, ''), 'America/Chicago'))
     returning id into cid;
   insert into members(circle_id, user_id, name, color, role)
-    values (cid, auth.uid(), trim(p_member_name), coalesce(p_color, '#2E86AB'), 'admin');
+    values (cid, auth.uid(), trim(p_member_name), coalesce(p_color, '#2E86AB'), 'head');
   return cid;
 end $$;
 
@@ -284,8 +388,9 @@ create or replace function public.create_invite(p_circle uuid, p_role text)
 returns text language plpgsql security definer set search_path = public as $$
 declare c text; tries int := 0;
 begin
-  if not is_admin(p_circle) then raise exception 'Only an admin can make invite codes'; end if;
-  if p_role not in ('admin','member') then raise exception 'Bad role'; end if;
+  if not has_perm(p_circle, 'invite') then raise exception 'You do not have permission to invite people'; end if;
+  if p_role not in ('head','member') then raise exception 'Bad role'; end if;
+  if p_role = 'head' and not is_head(p_circle) then raise exception 'Only a Head of Household can invite another Head'; end if;
   delete from invites where created_at < now() - interval '7 days';
   loop
     c := lpad((floor(random() * 1000000))::int::text, 6, '0');
@@ -321,8 +426,8 @@ begin
   if not found then raise exception 'That code is not valid, expired or was already used'; end if;
   select * into mine from members where circle_id = inv.circle_id and user_id = auth.uid();
   if found then
-    if inv.role = 'admin' and mine.role <> 'admin' then
-      update members set role = 'admin' where id = mine.id;
+    if inv.role = 'head' and mine.role <> 'head' then
+      update members set role = 'head' where id = mine.id;
     end if;
   else
     if coalesce(trim(p_name), '') = '' then raise exception 'Enter your name'; end if;
@@ -343,8 +448,8 @@ begin
     delete from circles where id = p_circle;
     return;
   end if;
-  if me.role = 'admin' and (select count(*) from members where circle_id = p_circle and role = 'admin') = 1 then
-    raise exception 'Make someone else an admin before you leave';
+  if me.role = 'head' and (select count(*) from members where circle_id = p_circle and role = 'head') = 1 then
+    raise exception 'Make someone else a Head of Household before you leave';
   end if;
   delete from members where id = me.id;
 end $$;
@@ -528,10 +633,12 @@ begin
     select json_agg(x order by x.id) from (
       select a.id, a.kind, a.message, a.lat, a.lng, a.created_at, c.name as circle
       from alerts a join circles c on c.id = a.circle_id
+      join members vm on vm.circle_id = a.circle_id and vm.user_id = uid
       left join members am on am.id = a.member_id
-      where a.circle_id in (select circle_id from members where user_id = uid)
-        and a.id > p_after and a.created_at > now() - interval '1 hour'
+      where a.id > p_after and a.created_at > now() - interval '1 hour'
         and (am.user_id is null or am.user_id <> uid)
+        and (a.member_id is null or a.kind in ('sos','crash') or vm.role = 'head'
+             or not exists (select 1 from hidden_from h where h.viewer_id = vm.id and h.target_id = a.member_id))
       order by a.id limit 20) x), '[]'::json));
 end $$;
 

@@ -80,16 +80,25 @@ Deno.serve(async (req) => {
       const { data: m } = await db.from("members").select("user_id").eq("id", alert.member_id).maybeSingle();
       subjectUser = m?.user_id ?? null;
     }
-    const { data: mems } = await db.from("members").select("user_id").eq("circle_id", alert.circle_id);
-    const users = (mems || []).map((m) => m.user_id).filter((u) => u && u !== subjectUser);
+    const urgent = alert.kind === "sos" || alert.kind === "crash";
+    const { data: mems } = await db.from("members").select("id,user_id,role").eq("circle_id", alert.circle_id);
+    // People hidden from seeing this person do not get their alerts (SOS and crash still go to everyone).
+    let hiddenFor = new Set<string>();
+    if (alert.member_id && !urgent) {
+      const { data: hid } = await db.from("hidden_from").select("viewer_id").eq("target_id", alert.member_id);
+      hiddenFor = new Set((hid || []).map((h) => h.viewer_id));
+    }
+    const users = (mems || [])
+      .filter((m) => m.user_id && m.user_id !== subjectUser && (m.role === "head" || !hiddenFor.has(m.id)))
+      .map((m) => m.user_id);
+    const { data: circle } = await db.from("circles").select("name").eq("id", alert.circle_id).maybeSingle();
     if (!users.length) return json({ sent: 0 });
     const { data: subs } = await db.from("push_subscriptions").select("*").in("user_id", users);
     if (!subs?.length) return json({ sent: 0 });
 
-    const urgent = alert.kind === "sos" || alert.kind === "crash";
     const payload = JSON.stringify({
       title: `Kinpin · ${TITLES[alert.kind] || "Alert"}`,
-      body: alert.message,
+      body: circle?.name ? `${alert.message} · ${circle.name}` : alert.message,
       url: APP_URL + "#alerts",
       tag: urgent ? `urgent-${alert.id}` : `${alert.kind}-${alert.member_id}`,
       urgent,

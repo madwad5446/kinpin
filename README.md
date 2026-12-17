@@ -35,7 +35,10 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 
 ## How it works
 
-- **Circles:** whoever starts a circle is its admin. Admins make single-use 6-digit invite codes (member or admin) that last 7 days. No passwords: each phone remembers who it is.
+- **Circles:** you can be in several circles (families). Each circle only sees its own members, locations, trails, places and alerts. Pausing is per circle.
+- **Head of Household:** whoever starts a circle is its Head. A circle can have co-heads. Heads see everyone and control everything, and can give each member any of these permissions: invite people, remove members, places and curfews, circle settings, who sees who, and see trails. Heads can also lock pausing for a member (for example, a child).
+- **Who sees who:** a Head (or anyone given that permission) can hide one member's location from another. A hidden person's location, trail and alerts don't reach that viewer. SOS and crash alerts always go to everyone, and Heads always see everyone.
+- **Invites:** single-use 6-digit codes (member or Head of Household) that last 7 days. New members start with no extra permissions. No passwords: each phone remembers who it is.
 - **Sharing:** each phone gets a private device key. Android reports about every 15–20 seconds when moving (every 8 seconds when driving) and checks in every 5 minutes when still. Spots taken while offline are sent later.
 - **Places:** anyone can add places. Arriving and leaving alerts go to everyone else in the circle.
 - **Speed:** an alert when someone goes over the circle's limit (80 mph unless an admin changes it), at most once every 20 minutes.

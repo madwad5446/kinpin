@@ -358,6 +358,7 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(title)
             .setContentText(msg)
+            .setSubText(a.optString("circle"))
             .setStyle(Notification.BigTextStyle().bigText(msg))
             .setAutoCancel(true)
             .setCategory(if (urgent) Notification.CATEGORY_ALARM else Notification.CATEGORY_STATUS)

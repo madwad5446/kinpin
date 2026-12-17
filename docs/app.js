@@ -13,7 +13,7 @@ const MS_TO_MPH = 2.23694;
 
 const S = {
   uid: null, circles: [], mine: [], cid: null, circle: null, me: null,
-  members: [], positions: {}, places: [], curfews: [], alerts: [], inside: [],
+  members: [], positions: {}, places: [], curfews: [], alerts: [], inside: [], hidden: [],
   tab: 'map', channel: null, markers: {}, placeLayers: [], trail: null, focus: null,
   lastFix: null, lastSent: 0, lastSentFix: null, watchId: null, sharePerm: null,
 };
@@ -81,6 +81,22 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 }).addTo(map);
 
 function memberById(id) { return S.members.find(m => m.id === id); }
+const isHead = () => S.me?.role === 'head';
+const perm = p => !!S.me && (S.me.role === 'head' || !!S.me['can_' + p]);
+const PERMS = [
+  ['invite', '✉️', 'Invite people', 'Make member join codes'],
+  ['remove', '🚪', 'Remove members', 'Take people out of the circle'],
+  ['places', '📍', 'Places and curfews', 'Add or change places and curfews'],
+  ['settings', '⚙️', 'Circle settings', 'Circle name and speed alert'],
+  ['visibility', '👁️', 'Who sees who', 'Hide people\'s locations from others'],
+  ['history', '🧭', 'See trails', 'View other people\'s location history'],
+];
+function hiddenFromMe(m) {
+  return !!S.me && !isHead() && m.id !== S.me.id && S.hidden.some(h => h.viewer_id === S.me.id && h.target_id === m.id);
+}
+function canTrail(m) {
+  return !!S.me && (m.id === S.me.id || isHead() || (S.me.can_history && !hiddenFromMe(m)));
+}
 function placeById(id) { return S.places.find(p => p.id === id); }
 function isStale(p) { return !p || Date.now() - new Date(p.updated_at).getTime() > 30 * 60000; }
 
@@ -134,6 +150,7 @@ function setSheetHeight() {
 function statusOf(m) {
   if (m.paused) return { txt: 'Location paused', cls: '' };
   const p = S.positions[m.id];
+  if (!p && hiddenFromMe(m)) return { txt: 'Location not shared with you', cls: '' };
   if (!p) return { txt: 'No location yet', cls: '' };
   const age = Date.now() - new Date(p.updated_at).getTime();
   const tail = ' · ' + ago(p.updated_at);
@@ -191,9 +208,9 @@ function personSheet(id) {
       ${p.speed != null ? `<div class="row"><div class="ico">💨</div><div class="grow">Speed<div class="sub">${Math.round(p.speed * MS_TO_MPH)} mph</div></div></div>` : ''}
       ${p.accuracy != null ? `<div class="row"><div class="ico">🎯</div><div class="grow">Accuracy<div class="sub">within ${Math.round(p.accuracy * 3.281)} ft</div></div></div>` : ''}
     </div>
-    <h2 style="margin-left:2px">Trail</h2>
+    ${canTrail(m) ? `<h2 style="margin-left:2px">Trail</h2>
     <div class="btns" style="margin-top:0"><button class="btn ghost" data-trail="1">Today</button><button class="btn ghost" data-trail="7">7 days</button>
-    ${S.trail ? '<button class="btn ghost" data-trail="0">Hide</button>' : ''}</div>
+    ${S.trail ? '<button class="btn ghost" data-trail="0">Hide</button>' : ''}</div>` : ''}
     <div class="btns"><button class="btn" id="dirBtn">Directions</button></div>` : '<div class="empty">No location shared yet.</div>'}
   `, el => {
     el.querySelectorAll('[data-trail]').forEach(b => b.onclick = () => { closeSheet(); showTrail(id, +b.dataset.trail); });
@@ -278,13 +295,13 @@ document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(
 
 // ---------- places & curfews ----------
 function renderPlaces() {
-  const admin = S.me?.role === 'admin';
+  const admin = perm('places');
   const insideCount = id => S.inside.filter(r => r.place_id === id && r.inside).length;
   let h = '<div class="card">' + (S.places.map(p => `
     <button class="row" data-place="${p.id}"><div class="ico">${esc(p.icon)}</div>
       <div class="grow">${esc(p.name)}<div class="sub">${Math.round(p.radius_m * 3.281)} ft circle${insideCount(p.id) ? ` · ${insideCount(p.id)} here now` : ''}</div></div><span class="chev">›</span></button>`).join('')
     || '<div class="empty">Add Home, Work and School to get arrive and leave alerts.</div>') + '</div>';
-  h += '<div class="btns"><button class="btn" id="addPlace">＋ Add a place</button></div>';
+  if (admin) h += '<div class="btns"><button class="btn" id="addPlace">＋ Add a place</button></div>';
   h += '<h2>Curfews</h2><div class="card">' + (S.curfews.map(c => {
     const m = memberById(c.member_id), p = placeById(c.place_id);
     const days = c.days.length === 7 ? 'Every day' : c.days.map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ');
@@ -292,11 +309,14 @@ function renderPlaces() {
       <div class="grow">${esc(m?.name)} at ${esc(p?.name)} by ${fmtTime(c.at_time)}<div class="sub">${days}${c.active ? '' : ' · off'}</div></div>${admin ? '<span class="chev">›</span>' : ''}</button>`;
   }).join('') || '<div class="empty">A curfew alerts everyone if someone is not at a place by a set time.</div>') + '</div>';
   if (admin) h += '<div class="btns"><button class="btn ghost" id="addCurfew">＋ Add a curfew</button></div>';
-  else h += '<div class="note">Only circle admins can set curfews.</div>';
+  else h += '<div class="note">Your Head of Household manages places and curfews.</div>';
   $('#placesBody').innerHTML = h;
-  $('#addPlace').onclick = () => pickPlace(null);
+  const ap = $('#addPlace'); if (ap) ap.onclick = () => pickPlace(null);
   const ac = $('#addCurfew'); if (ac) ac.onclick = () => curfewSheet(null);
-  $('#placesBody').querySelectorAll('[data-place]').forEach(b => b.onclick = () => placeSheet(placeById(b.dataset.place)));
+  $('#placesBody').querySelectorAll('[data-place]').forEach(b => b.onclick = () => {
+    const p = placeById(b.dataset.place);
+    if (admin) placeSheet(p); else { setTab('map'); map.setView([p.lat, p.lng], 16); }
+  });
   if (admin) $('#placesBody').querySelectorAll('[data-curfew]').forEach(b => b.onclick = () => curfewSheet(S.curfews.find(c => c.id === b.dataset.curfew)));
 }
 
@@ -407,16 +427,21 @@ function nativeStatus() {
 function shareWanted() { return ls.get('kinpin.share') !== 'off'; }
 
 function renderCircle() {
-  const admin = S.me?.role === 'admin';
+  const head = isHead();
+  const locked = S.me.pause_locked && !head;
   $('#circleTitle').textContent = S.circle?.name || 'Circle';
   let h = '';
 
   // me
   h += `<h2>You</h2><div class="card">
     <button class="row" id="meEdit"><div class="av" style="background:${esc(S.me.color)};width:36px;height:36px;font-size:15px">${esc(initial(S.me.name))}</div>
-      <div class="grow">${esc(S.me.name)}<div class="sub">${admin ? 'Admin' : 'Member'} · tap to change name or color</div></div><span class="chev">›</span></button>
-    <div class="row"><div class="ico">⏸️</div><div class="grow">Pause my location<div class="sub">Others see "Location paused" in ${esc(S.circle.name)}</div></div>
-      <button class="switch ${S.me.paused ? 'on' : ''}" id="pauseSw"></button></div></div>`;
+      <div class="grow">${esc(S.me.name)}<div class="sub">${head ? 'Head of Household' : 'Member'} · tap to change name or color</div></div><span class="chev">›</span></button>
+    <div class="row"><div class="ico">⏸️</div><div class="grow">Pause my location<div class="sub">${locked ? 'Turned off by your Head of Household' : `Only for ${esc(S.circle.name)}. Your other circles are not affected.`}</div></div>
+      <button class="switch ${S.me.paused ? 'on' : ''}" id="pauseSw" ${locked ? 'disabled style="opacity:.4"' : ''}></button></div></div>`;
+  if (!head) {
+    const mine = PERMS.filter(([k]) => S.me['can_' + k]).map(p => p[2]);
+    h += `<div class="note">${mine.length ? 'You can: ' + esc(mine.join(', ')) + '.' : 'Your Head of Household manages this circle.'}</div>`;
+  }
 
   // this phone
   h += '<h2>This phone</h2>';
@@ -453,12 +478,12 @@ function renderCircle() {
   // members
   h += '<h2>Members</h2><div class="card">' + S.members.map(m => `
     <button class="row" data-mem="${m.id}"><div class="av" style="background:${esc(m.color)};width:36px;height:36px;font-size:15px">${esc(initial(m.name))}</div>
-    <div class="grow">${esc(m.name)}${m.role === 'admin' ? '<span class="tag">Admin</span>' : ''}${m.paused ? '<span class="tag">Paused</span>' : ''}</div>
-    ${admin && m.id !== S.me.id ? '<span class="chev">›</span>' : ''}</button>`).join('') + '</div>';
-  if (admin) h += '<div class="btns"><button class="btn" id="invBtn">＋ Invite someone</button></div>';
+    <div class="grow">${esc(m.name)}${m.role === 'head' ? '<span class="tag">Head</span>' : ''}${m.pause_locked ? '<span class="tag">🔒</span>' : ''}${m.paused ? '<span class="tag">Paused</span>' : ''}</div>
+    ${canManage(m) ? '<span class="chev">›</span>' : ''}</button>`).join('') + '</div>';
+  if (perm('invite')) h += '<div class="btns"><button class="btn" id="invBtn">＋ Invite someone</button></div>';
 
   // settings
-  if (admin) h += `<h2>Circle settings</h2><div class="card">
+  if (perm('settings')) h += `<h2>Circle settings</h2><div class="card">
     <button class="row" id="renameBtn"><div class="ico">✏️</div><div class="grow">Circle name<div class="sub">${esc(S.circle.name)}</div></div><span class="chev">›</span></button>
     <div class="row" style="flex-wrap:wrap"><div class="ico">💨</div><div class="grow">Speed alert over <b id="spdV">${S.circle.speed_limit_mph}</b> mph</div>
       <input type="range" id="spd" min="40" max="100" step="5" value="${S.circle.speed_limit_mph}" style="width:100%"></div>
@@ -478,6 +503,7 @@ function wireCircle() {
   const B = $('#circleBody');
   $('#meEdit').onclick = meSheet;
   $('#pauseSw').onclick = async e => {
+    if (S.me.pause_locked && !isHead()) return toast('Your Head of Household has turned off pausing for you');
     const v = !S.me.paused;
     const { error } = await sb.from('members').update({ paused: v }).eq('id', S.me.id);
     if (error) return toast(errMsg(error));
@@ -505,7 +531,7 @@ function wireCircle() {
   const pb = $('#pushBtn'); if (pb) pb.onclick = turnOnPush;
   const ot = $('#otBtn'); if (ot) ot.onclick = ownTracksSheet;
   if (!NATIVE && 'PushManager' in window) pushState();
-  B.querySelectorAll('[data-mem]').forEach(b => b.onclick = () => { if (S.me.role === 'admin' && b.dataset.mem !== S.me.id) memberSheet(memberById(b.dataset.mem)); });
+  B.querySelectorAll('[data-mem]').forEach(b => b.onclick = () => { const m = memberById(b.dataset.mem); if (canManage(m)) memberSheet(m); });
   const inv = $('#invBtn'); if (inv) inv.onclick = inviteSheet;
   const rn = $('#renameBtn');
   if (rn) rn.onclick = async () => {
@@ -548,16 +574,58 @@ function meSheet() {
   });
 }
 
+function canManage(m) {
+  if (!m || !S.me || m.id === S.me.id) return isHead() && S.members.filter(x => x.role === 'head').length > 1 && m?.id === S.me?.id;
+  return isHead() || perm('visibility') || (perm('remove') && m.role !== 'head');
+}
+
 function memberSheet(m) {
-  openSheet(`<h3>${esc(m.name)}</h3>
-    <div class="btns"><button class="btn ghost" id="mRole">${m.role === 'admin' ? 'Make a regular member' : 'Make an admin'}</button></div>
-    <div class="btns"><button class="btn ghost" id="mRemove" style="color:var(--coral2)">Remove from circle</button></div>`, el => {
-    el.querySelector('#mRole').onclick = async () => {
-      const { error } = await sb.from('members').update({ role: m.role === 'admin' ? 'member' : 'admin' }).eq('id', m.id);
+  const head = isHead(), self = m.id === S.me.id;
+  const others = S.members.filter(x => x.id !== m.id);
+  const hiddenFrom = v => S.hidden.some(h => h.viewer_id === v.id && h.target_id === m.id);
+  const sw = (id, on, ico, label, sub, dis) => `<div class="row"><div class="ico">${ico}</div><div class="grow">${label}<div class="sub">${sub}</div></div>
+    <button class="switch ${on ? 'on' : ''}" data-sw="${id}" ${dis ? 'disabled style="opacity:.4"' : ''}></button></div>`;
+  let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:6px">
+    <div class="av" style="background:${esc(m.color)};width:50px;height:50px;font-size:20px">${esc(initial(m.name))}</div>
+    <div><h3>${esc(m.name)}</h3><div style="color:var(--soft)">${m.role === 'head' ? 'Head of Household' : 'Member'}</div></div></div>`;
+  if (head) {
+    h += `<div class="card">${sw('role', m.role === 'head', '👑', 'Head of Household', 'Full control of this circle, sees everyone')}</div>`;
+    if (m.role !== 'head') {
+      h += '<h2>Permissions</h2><div class="card">' + PERMS.map(([k, ico, label, sub]) => sw('can_' + k, m['can_' + k], ico, label, sub)).join('') + '</div>';
+      h += `<h2>Pausing</h2><div class="card">${sw('pause_locked', m.pause_locked, '🔒', 'Lock pausing', `${esc(m.name)} cannot pause their location`)}</div>`;
+    }
+  }
+  if (perm('visibility') && !self) {
+    h += `<h2>Who can see ${esc(m.name)}</h2><div class="card">` + others.map(v => v.role === 'head'
+      ? sw('-', true, '👑', esc(v.name), 'Heads always see everyone', true)
+      : sw('see:' + v.id, !hiddenFrom(v), `<span style="color:${esc(v.color)}">●</span>`, esc(v.name), hiddenFrom(v) ? 'Hidden: no location, trail or alerts' : 'Can see location and alerts')).join('') + '</div>';
+    h += '<p style="color:var(--soft);font-size:13px;margin:8px 4px 0">SOS and crash alerts always go to everyone in the circle.</p>';
+  }
+  if (!self && perm('remove') && (m.role !== 'head' || head)) {
+    h += '<div class="btns"><button class="btn ghost" id="mRemove" style="color:var(--coral2)">Remove from circle</button></div>';
+  }
+  openSheet(h, el => {
+    el.querySelectorAll('[data-sw]').forEach(b => b.onclick = async () => {
+      const key = b.dataset.sw; if (key === '-' || b.disabled) return;
+      const on = !b.classList.contains('on');
+      let error;
+      if (key.startsWith('see:')) {
+        const viewer = key.slice(4);
+        ({ error } = on
+          ? await sb.from('hidden_from').delete().eq('viewer_id', viewer).eq('target_id', m.id)
+          : await sb.from('hidden_from').insert({ circle_id: S.cid, viewer_id: viewer, target_id: m.id }));
+      } else {
+        const patch = key === 'role' ? { role: on ? 'head' : 'member' } : { [key]: on };
+        ({ error } = await sb.from('members').update(patch).eq('id', m.id));
+      }
       if (error) return toast(errMsg(error));
-      closeSheet(); await loadMembers(); renderCircle();
-    };
-    el.querySelector('#mRemove').onclick = async () => {
+      await Promise.all([loadMembers(), loadHidden()]);
+      renderCircle(); renderAll();
+      const fresh = memberById(m.id);
+      if (fresh && canManage(fresh)) memberSheet(fresh); else closeSheet();
+    });
+    const rm = el.querySelector('#mRemove');
+    if (rm) rm.onclick = async () => {
       if (!confirm(`Remove ${m.name}? They stop seeing everyone and their location is removed.`)) return;
       const { error } = await sb.from('members').delete().eq('id', m.id);
       if (error) return toast(errMsg(error));
@@ -568,7 +636,8 @@ function memberSheet(m) {
 
 function inviteSheet() {
   openSheet(`<h3>Invite someone</h3><p style="color:var(--soft)">Codes work once and last 7 days.</p>
-    <div class="btns"><button class="btn" data-role="member">Member code</button><button class="btn ghost" data-role="admin">Admin code</button></div>
+    <div class="btns"><button class="btn" data-role="member">Member code</button>${isHead() ? '<button class="btn ghost" data-role="head">Head of Household code</button>' : ''}</div>
+    <p style="color:var(--soft);font-size:13px;margin-top:8px">New members start with no extra permissions. Set them after they join.</p>
     <div id="invOut"></div>`, el => {
     el.querySelectorAll('[data-role]').forEach(b => b.onclick = async () => {
       const { data: code, error } = await sb.rpc('create_invite', { p_circle: S.cid, p_role: b.dataset.role });
@@ -578,7 +647,7 @@ function inviteSheet() {
       const text = `Join "${S.circle.name}" on Kinpin. Android: install the Kinpin app and enter code ${code}. iPhone: open ${link}`;
       el.querySelector('#invOut').innerHTML = `<div class="code">${code}</div>
         <div id="qr">${qr.createImgTag(6, 8)}</div>
-        <p style="text-align:center;color:var(--soft);font-size:14px;margin-top:8px">${b.dataset.role === 'admin' ? 'Admin' : 'Member'} code. iPhone users can scan the QR code with the Camera app.</p>
+        <p style="text-align:center;color:var(--soft);font-size:14px;margin-top:8px">${b.dataset.role === 'head' ? 'Head of Household' : 'Member'} code. iPhone users can scan the QR code with the Camera app.</p>
         <div class="btns"><button class="btn" id="invShare">Share invite</button></div>`;
       el.querySelector('#invShare').onclick = () => shareText(text);
     });
@@ -804,13 +873,17 @@ async function loadCurfews() {
   const { data } = await sb.from('curfews').select('*').eq('circle_id', S.cid).order('at_time');
   S.curfews = data || [];
 }
+async function loadHidden() {
+  const { data } = await sb.from('hidden_from').select('*').eq('circle_id', S.cid);
+  S.hidden = data || [];
+}
 async function loadAlerts() {
   const { data } = await sb.from('alerts').select('*').eq('circle_id', S.cid).order('id', { ascending: false }).limit(100);
   S.alerts = data || [];
 }
 async function loadAll() {
   await loadMembers();
-  await Promise.all([loadPositions(), loadPlaces(), loadCurfews(), loadAlerts()]);
+  await Promise.all([loadPositions(), loadPlaces(), loadCurfews(), loadAlerts(), loadHidden()]);
 }
 function renderAll() {
   drawMarkers(); renderPeople(); renderBadge(); refreshShareChip();
@@ -837,7 +910,9 @@ function subscribe() {
       if (a.kind === 'arrive' || a.kind === 'leave') loadPlaces();
       renderAlerts();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'members', filter: f }, async () => { await loadMembers(); renderAll(); if (S.tab === 'circle') renderCircle(); })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'members', filter: f }, async () => {
+      await loadAll(); drawMarkers(); renderAll(); if (S.tab === 'circle') renderCircle();
+    })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'places', filter: f }, async () => { await loadPlaces(); renderAll(); })
     .subscribe();
 }
@@ -895,7 +970,7 @@ function showWelcome(canClose, joinCode) {
     const { data, error } = await sb.rpc('preview_invite', { p_code: code });
     if (error) return toast(errMsg(error));
     let jc = COLORS[Math.floor(Math.random() * COLORS.length)];
-    $('#wJoinMore').innerHTML = `<p style="margin-top:10px">Joining <b>${esc(data.circle_name)}</b>${data.role === 'admin' ? ' as an admin' : ''}</p>
+    $('#wJoinMore').innerHTML = `<p style="margin-top:10px">Joining <b>${esc(data.circle_name)}</b>${data.role === 'head' ? ' as a Head of Household' : ''}</p>
       ${data.already_member ? '' : `<label class="f">Your name</label><input class="in" id="wJName" maxlength="40">
       <label class="f">Your color</label><div class="colors" id="wJColors"></div>`}`;
     if (!data.already_member) colorPicker($('#wJColors'), jc, c => jc = c);
