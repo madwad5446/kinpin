@@ -18,6 +18,8 @@ class Api(private val prefs: Prefs) {
             conn.readTimeout = 20000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Content-Profile", "kinpin")   // Kinpin's own database schema
+            conn.setRequestProperty("Accept-Profile", "kinpin")
             conn.setRequestProperty("apikey", prefs.apiKey)
             // Old-style anon keys are JWTs and also go in Authorization; new publishable keys do not.
             if (prefs.apiKey.startsWith("eyJ")) conn.setRequestProperty("Authorization", "Bearer " + prefs.apiKey)

@@ -1,7 +1,7 @@
 // Kinpin web app: the map and screens for both the Android app (inside its WebView) and iPhone (Home Screen web app).
 'use strict';
 
-const sb = supabase.createClient(KINPIN.url, KINPIN.key, { auth: { persistSession: true, autoRefreshToken: true } });
+const sb = supabase.createClient(KINPIN.url, KINPIN.key, { db: { schema: 'kinpin' }, auth: { persistSession: true, autoRefreshToken: true } });
 const NATIVE = window.KinpinAndroid || null;
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const STANDALONE = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -661,7 +661,7 @@ async function shareText(text) {
 
 // ---------- iPhone background sharing through the free OwnTracks app ----------
 const OWNTRACKS_STORE = 'https://apps.apple.com/app/owntracks/id692424691';
-function ownTracksUrl() { return KINPIN.url.replace(/\/+$/, '') + '/functions/v1/owntracks?key=' + deviceKey(); }
+function ownTracksUrl() { return KINPIN.url.replace(/\/+$/, '') + '/functions/v1/kinpin-owntracks?key=' + deviceKey(); }
 function ownTracksConfigLink() {
   const cfg = {
     _type: 'configuration', mode: 3, url: ownTracksUrl(), auth: false,
@@ -713,7 +713,7 @@ async function turnOnPush() {
     const perm = await Notification.requestPermission();
     if (perm !== 'granted') return toast('Notifications are blocked in Settings');
     const reg = await navigator.serviceWorker.ready;
-    const { data, error } = await sb.functions.invoke('notify', { body: { action: 'publicKey' } });
+    const { data, error } = await sb.functions.invoke('kinpin-notify', { body: { action: 'publicKey' } });
     if (error || !data?.publicKey) return toast('Push is not set up on the server yet');
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(data.publicKey) });
@@ -895,11 +895,11 @@ function subscribe() {
   if (S.channel) sb.removeChannel(S.channel);
   const f = `circle_id=eq.${S.cid}`;
   S.channel = sb.channel('circle-' + S.cid)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'positions', filter: f }, ({ new: p, eventType }) => {
+    .on('postgres_changes', { event: '*', schema: 'kinpin', table: 'positions', filter: f }, ({ new: p, eventType }) => {
       if (eventType === 'DELETE') return;
       S.positions[p.member_id] = p; drawMarkers(); renderPeople();
     })
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'alerts', filter: f }, ({ new: a }) => {
+    .on('postgres_changes', { event: 'INSERT', schema: 'kinpin', table: 'alerts', filter: f }, ({ new: a }) => {
       if (S.alerts.some(x => x.id === a.id)) return;
       S.alerts.unshift(a);
       const mine = a.member_id === S.me?.id;
@@ -910,10 +910,10 @@ function subscribe() {
       if (a.kind === 'arrive' || a.kind === 'leave') loadPlaces();
       renderAlerts();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'members', filter: f }, async () => {
+    .on('postgres_changes', { event: '*', schema: 'kinpin', table: 'members', filter: f }, async () => {
       await loadAll(); drawMarkers(); renderAll(); if (S.tab === 'circle') renderCircle();
     })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'places', filter: f }, async () => { await loadPlaces(); renderAll(); })
+    .on('postgres_changes', { event: '*', schema: 'kinpin', table: 'places', filter: f }, async () => { await loadPlaces(); renderAll(); })
     .subscribe();
 }
 

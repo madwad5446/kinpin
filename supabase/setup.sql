@@ -1,12 +1,16 @@
 -- Kinpin: Supabase setup
 -- Paste this whole file into Supabase > SQL Editor > New query, then press Run.
--- Safe to run more than once.
+-- Safe to run more than once. Everything lives in its own "kinpin" schema, so it can
+-- share a project with other apps (it shares Homeroll's) without touching their tables.
+
+create schema if not exists kinpin;
+set search_path = kinpin, public, extensions;
 
 create extension if not exists pgcrypto with schema extensions;
 
 -- ---------- Tables ----------
 
-create table if not exists public.circles (
+create table if not exists kinpin.circles (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(name) between 1 and 60),
   speed_limit_mph int not null default 80 check (speed_limit_mph between 20 and 150),
@@ -15,9 +19,9 @@ create table if not exists public.circles (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.members (
+create table if not exists kinpin.members (
   id uuid primary key default gen_random_uuid(),
-  circle_id uuid not null references public.circles(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
   user_id uuid not null,
   name text not null check (char_length(name) between 1 and 40),
   color text not null default '#2E86AB',
@@ -34,9 +38,9 @@ create table if not exists public.members (
   unique (circle_id, user_id)
 );
 
-create table if not exists public.invites (
+create table if not exists kinpin.invites (
   id uuid primary key default gen_random_uuid(),
-  circle_id uuid not null references public.circles(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
   code text not null unique,
   role text not null default 'member' check (role in ('head','member')),
   created_by uuid not null,
@@ -46,7 +50,7 @@ create table if not exists public.invites (
 );
 
 -- A phone that reports location. Only a hash of its key is kept.
-create table if not exists public.devices (
+create table if not exists kinpin.devices (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null,
   key_hash text not null unique,
@@ -56,9 +60,9 @@ create table if not exists public.devices (
 );
 
 -- Latest spot for each member.
-create table if not exists public.positions (
-  member_id uuid primary key references public.members(id) on delete cascade,
-  circle_id uuid not null references public.circles(id) on delete cascade,
+create table if not exists kinpin.positions (
+  member_id uuid primary key references kinpin.members(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
   lat double precision not null,
   lng double precision not null,
   accuracy real,
@@ -74,20 +78,20 @@ create table if not exists public.positions (
 );
 
 -- Breadcrumb trail, kept 7 days.
-create table if not exists public.history (
+create table if not exists kinpin.history (
   id bigserial primary key,
-  member_id uuid not null references public.members(id) on delete cascade,
-  circle_id uuid not null references public.circles(id) on delete cascade,
+  member_id uuid not null references kinpin.members(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
   lat double precision not null,
   lng double precision not null,
   speed real,
   recorded_at timestamptz not null default now()
 );
-create index if not exists history_member_time on public.history(member_id, recorded_at);
+create index if not exists history_member_time on kinpin.history(member_id, recorded_at);
 
-create table if not exists public.places (
+create table if not exists kinpin.places (
   id uuid primary key default gen_random_uuid(),
-  circle_id uuid not null references public.circles(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
   name text not null check (char_length(name) between 1 and 40),
   icon text not null default '📍',
   lat double precision not null,
@@ -97,20 +101,20 @@ create table if not exists public.places (
 );
 
 -- Who is inside which place right now (for arrive / leave alerts).
-create table if not exists public.member_places (
-  member_id uuid not null references public.members(id) on delete cascade,
-  place_id uuid not null references public.places(id) on delete cascade,
+create table if not exists kinpin.member_places (
+  member_id uuid not null references kinpin.members(id) on delete cascade,
+  place_id uuid not null references kinpin.places(id) on delete cascade,
   inside boolean not null,
   since timestamptz not null default now(),
   primary key (member_id, place_id)
 );
 
 -- "Be at <place> by <time>" rules.
-create table if not exists public.curfews (
+create table if not exists kinpin.curfews (
   id uuid primary key default gen_random_uuid(),
-  circle_id uuid not null references public.circles(id) on delete cascade,
-  member_id uuid not null references public.members(id) on delete cascade,
-  place_id uuid not null references public.places(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
+  member_id uuid not null references kinpin.members(id) on delete cascade,
+  place_id uuid not null references kinpin.places(id) on delete cascade,
   at_time time not null,
   days smallint[] not null default '{0,1,2,3,4,5,6}',  -- 0 = Sunday
   active boolean not null default true,
@@ -118,47 +122,47 @@ create table if not exists public.curfews (
   created_at timestamptz not null default now()
 );
 
-create table if not exists public.alerts (
+create table if not exists kinpin.alerts (
   id bigserial primary key,
-  circle_id uuid not null references public.circles(id) on delete cascade,
-  member_id uuid references public.members(id) on delete cascade,
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
+  member_id uuid references kinpin.members(id) on delete cascade,
   kind text not null check (kind in ('arrive','leave','speed','crash','sos','checkin','ok','curfew','battery')),
   message text not null,
   lat double precision,
   lng double precision,
   created_at timestamptz not null default now()
 );
-create index if not exists alerts_circle_id on public.alerts(circle_id, id);
+create index if not exists alerts_circle_id on kinpin.alerts(circle_id, id);
 
 -- "viewer cannot see target" rules. Heads always see everyone.
-create table if not exists public.hidden_from (
-  circle_id uuid not null references public.circles(id) on delete cascade,
-  viewer_id uuid not null references public.members(id) on delete cascade,
-  target_id uuid not null references public.members(id) on delete cascade,
+create table if not exists kinpin.hidden_from (
+  circle_id uuid not null references kinpin.circles(id) on delete cascade,
+  viewer_id uuid not null references kinpin.members(id) on delete cascade,
+  target_id uuid not null references kinpin.members(id) on delete cascade,
   created_at timestamptz not null default now(),
   primary key (viewer_id, target_id),
   check (viewer_id <> target_id)
 );
 
 -- Upgrades from the first version (admin -> Head of Household, new permission columns)
-alter table public.members add column if not exists pause_locked boolean not null default false;
-alter table public.members add column if not exists can_invite boolean not null default false;
-alter table public.members add column if not exists can_remove boolean not null default false;
-alter table public.members add column if not exists can_places boolean not null default false;
-alter table public.members add column if not exists can_settings boolean not null default false;
-alter table public.members add column if not exists can_visibility boolean not null default false;
-alter table public.members add column if not exists can_history boolean not null default false;
+alter table kinpin.members add column if not exists pause_locked boolean not null default false;
+alter table kinpin.members add column if not exists can_invite boolean not null default false;
+alter table kinpin.members add column if not exists can_remove boolean not null default false;
+alter table kinpin.members add column if not exists can_places boolean not null default false;
+alter table kinpin.members add column if not exists can_settings boolean not null default false;
+alter table kinpin.members add column if not exists can_visibility boolean not null default false;
+alter table kinpin.members add column if not exists can_history boolean not null default false;
 do $$
 begin
-  alter table public.members drop constraint if exists members_role_check;
-  update public.members set role = 'head' where role = 'admin';
-  alter table public.members add constraint members_role_check check (role in ('head','member'));
-  alter table public.invites drop constraint if exists invites_role_check;
-  update public.invites set role = 'head' where role = 'admin';
-  alter table public.invites add constraint invites_role_check check (role in ('head','member'));
+  alter table kinpin.members drop constraint if exists members_role_check;
+  update kinpin.members set role = 'head' where role = 'admin';
+  alter table kinpin.members add constraint members_role_check check (role in ('head','member'));
+  alter table kinpin.invites drop constraint if exists invites_role_check;
+  update kinpin.invites set role = 'head' where role = 'admin';
+  alter table kinpin.invites add constraint invites_role_check check (role in ('head','member'));
 end $$;
 
-create table if not exists public.push_subscriptions (
+create table if not exists kinpin.push_subscriptions (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid(),
   endpoint text not null unique,
@@ -168,41 +172,41 @@ create table if not exists public.push_subscriptions (
 );
 
 -- Server-only settings (push keys, notify secret). No app user can read it.
-create table if not exists public.app_secrets (
+create table if not exists kinpin.app_secrets (
   name text primary key,
   value jsonb not null
 );
 
 -- ---------- Table access ----------
-grant usage on schema public to anon, authenticated, service_role;
-grant select on public.circles, public.members, public.positions, public.history,
-  public.places, public.curfews, public.alerts, public.member_places to authenticated;
-grant update on public.circles to authenticated;
-grant update, delete on public.members to authenticated;
-grant insert, update, delete on public.places, public.curfews to authenticated;
-grant select, insert, delete on public.push_subscriptions to authenticated;
-grant select, insert, delete on public.hidden_from to authenticated;
-revoke all on public.invites, public.devices, public.app_secrets from anon, authenticated;
-grant all on all tables in schema public to service_role;
-grant usage, select on all sequences in schema public to service_role;
+grant usage on schema kinpin to anon, authenticated, service_role;
+grant select on kinpin.circles, kinpin.members, kinpin.positions, kinpin.history,
+  kinpin.places, kinpin.curfews, kinpin.alerts, kinpin.member_places to authenticated;
+grant update on kinpin.circles to authenticated;
+grant update, delete on kinpin.members to authenticated;
+grant insert, update, delete on kinpin.places, kinpin.curfews to authenticated;
+grant select, insert, delete on kinpin.push_subscriptions to authenticated;
+grant select, insert, delete on kinpin.hidden_from to authenticated;
+revoke all on kinpin.invites, kinpin.devices, kinpin.app_secrets from anon, authenticated;
+grant all on all tables in schema kinpin to service_role;
+grant usage, select on all sequences in schema kinpin to service_role;
 
 -- ---------- Helpers ----------
 
-create or replace function public.is_member(cid uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+create or replace function kinpin.is_member(cid uuid) returns boolean
+language sql stable security definer set search_path = kinpin as $$
   select exists (select 1 from members where circle_id = cid and user_id = auth.uid());
 $$;
 
-create or replace function public.is_head(cid uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+create or replace function kinpin.is_head(cid uuid) returns boolean
+language sql stable security definer set search_path = kinpin as $$
   select exists (select 1 from members where circle_id = cid and user_id = auth.uid() and role = 'head');
 $$;
-create or replace function public.is_admin(cid uuid) returns boolean
-language sql stable security definer set search_path = public as $$ select is_head(cid); $$;
+create or replace function kinpin.is_admin(cid uuid) returns boolean
+language sql stable security definer set search_path = kinpin as $$ select is_head(cid); $$;
 
 -- Heads have every permission; others only what a Head gave them.
-create or replace function public.has_perm(cid uuid, perm text) returns boolean
-language sql stable security definer set search_path = public as $$
+create or replace function kinpin.has_perm(cid uuid, perm text) returns boolean
+language sql stable security definer set search_path = kinpin as $$
   select exists (select 1 from members m where m.circle_id = cid and m.user_id = auth.uid() and (
     m.role = 'head' or case perm
       when 'invite' then m.can_invite when 'remove' then m.can_remove when 'places' then m.can_places
@@ -211,22 +215,22 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- Can the signed-in person see this member's location? (always yourself; Heads see everyone)
-create or replace function public.can_see(target uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+create or replace function kinpin.can_see(target uuid) returns boolean
+language sql stable security definer set search_path = kinpin as $$
   select exists (select 1 from members t join members v on v.circle_id = t.circle_id and v.user_id = auth.uid()
     where t.id = target and (v.id = t.id or v.role = 'head'
       or not exists (select 1 from hidden_from h where h.viewer_id = v.id and h.target_id = t.id)));
 $$;
 
 -- Trails need the "See trails" permission as well.
-create or replace function public.can_see_trail(target uuid) returns boolean
-language sql stable security definer set search_path = public as $$
+create or replace function kinpin.can_see_trail(target uuid) returns boolean
+language sql stable security definer set search_path = kinpin as $$
   select exists (select 1 from members t join members v on v.circle_id = t.circle_id and v.user_id = auth.uid()
     where t.id = target and (v.id = t.id or v.role = 'head'
       or (v.can_history and not exists (select 1 from hidden_from h where h.viewer_id = v.id and h.target_id = t.id))));
 $$;
 
-create or replace function public.dist_m(lat1 double precision, lng1 double precision,
+create or replace function kinpin.dist_m(lat1 double precision, lng1 double precision,
                                          lat2 double precision, lng2 double precision)
 returns double precision language sql immutable as $$
   select 2 * 6371000 * asin(sqrt(
@@ -234,81 +238,81 @@ returns double precision language sql immutable as $$
     cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2)));
 $$;
 
-create or replace function public.device_user(p_key text) returns uuid
-language sql stable security definer set search_path = public, extensions as $$
+create or replace function kinpin.device_user(p_key text) returns uuid
+language sql stable security definer set search_path = kinpin, extensions as $$
   select user_id from devices where key_hash = encode(digest(coalesce(p_key, ''), 'sha256'), 'hex');
 $$;
-revoke all on function public.device_user(text) from public, anon, authenticated;
+revoke all on function kinpin.device_user(text) from public, anon, authenticated;
 
 -- ---------- Row level security ----------
 
-alter table public.circles enable row level security;
-alter table public.members enable row level security;
-alter table public.invites enable row level security;
-alter table public.devices enable row level security;
-alter table public.positions enable row level security;
-alter table public.history enable row level security;
-alter table public.places enable row level security;
-alter table public.member_places enable row level security;
-alter table public.curfews enable row level security;
-alter table public.alerts enable row level security;
-alter table public.push_subscriptions enable row level security;
-alter table public.hidden_from enable row level security;
-alter table public.app_secrets enable row level security;
+alter table kinpin.circles enable row level security;
+alter table kinpin.members enable row level security;
+alter table kinpin.invites enable row level security;
+alter table kinpin.devices enable row level security;
+alter table kinpin.positions enable row level security;
+alter table kinpin.history enable row level security;
+alter table kinpin.places enable row level security;
+alter table kinpin.member_places enable row level security;
+alter table kinpin.curfews enable row level security;
+alter table kinpin.alerts enable row level security;
+alter table kinpin.push_subscriptions enable row level security;
+alter table kinpin.hidden_from enable row level security;
+alter table kinpin.app_secrets enable row level security;
 
-drop policy if exists c_select on public.circles;
-drop policy if exists c_update on public.circles;
-create policy c_select on public.circles for select using (is_member(id));
-create policy c_update on public.circles for update using (has_perm(id, 'settings')) with check (has_perm(id, 'settings'));
+drop policy if exists c_select on kinpin.circles;
+drop policy if exists c_update on kinpin.circles;
+create policy c_select on kinpin.circles for select using (is_member(id));
+create policy c_update on kinpin.circles for update using (has_perm(id, 'settings')) with check (has_perm(id, 'settings'));
 
-drop policy if exists m_select on public.members;
-drop policy if exists m_update on public.members;
-drop policy if exists m_delete on public.members;
-create policy m_select on public.members for select using (is_member(circle_id));
+drop policy if exists m_select on kinpin.members;
+drop policy if exists m_update on kinpin.members;
+drop policy if exists m_delete on kinpin.members;
+create policy m_select on kinpin.members for select using (is_member(circle_id));
 -- you can edit your own name, color and pause; Heads can edit anyone (checked again in members_guard)
-create policy m_update on public.members for update
+create policy m_update on kinpin.members for update
   using (user_id = auth.uid() or is_head(circle_id))
   with check (user_id = auth.uid() or is_head(circle_id));
 -- removing people needs the permission; only Heads can remove a Head
-create policy m_delete on public.members for delete
+create policy m_delete on kinpin.members for delete
   using (has_perm(circle_id, 'remove') and user_id <> auth.uid() and (role <> 'head' or is_head(circle_id)));
 
-drop policy if exists p_select on public.positions;
-create policy p_select on public.positions for select using (can_see(member_id));
-drop policy if exists h_select on public.history;
-create policy h_select on public.history for select using (can_see_trail(member_id));
-drop policy if exists a_select on public.alerts;
+drop policy if exists p_select on kinpin.positions;
+create policy p_select on kinpin.positions for select using (can_see(member_id));
+drop policy if exists h_select on kinpin.history;
+create policy h_select on kinpin.history for select using (can_see_trail(member_id));
+drop policy if exists a_select on kinpin.alerts;
 -- SOS and crash alerts always reach everyone in the circle, for safety
-create policy a_select on public.alerts for select using (is_member(circle_id)
+create policy a_select on kinpin.alerts for select using (is_member(circle_id)
   and (member_id is null or kind in ('sos','crash') or can_see(member_id)));
 
-drop policy if exists mp_select on public.member_places;
-create policy mp_select on public.member_places for select using (can_see(member_id));
+drop policy if exists mp_select on kinpin.member_places;
+create policy mp_select on kinpin.member_places for select using (can_see(member_id));
 
-drop policy if exists pl_select on public.places;
-drop policy if exists pl_write on public.places;
-create policy pl_select on public.places for select using (is_member(circle_id));
-create policy pl_write on public.places for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
+drop policy if exists pl_select on kinpin.places;
+drop policy if exists pl_write on kinpin.places;
+create policy pl_select on kinpin.places for select using (is_member(circle_id));
+create policy pl_write on kinpin.places for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
 
-drop policy if exists cf_select on public.curfews;
-drop policy if exists cf_write on public.curfews;
-create policy cf_select on public.curfews for select using (is_member(circle_id));
-create policy cf_write on public.curfews for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
+drop policy if exists cf_select on kinpin.curfews;
+drop policy if exists cf_write on kinpin.curfews;
+create policy cf_select on kinpin.curfews for select using (is_member(circle_id));
+create policy cf_write on kinpin.curfews for all using (has_perm(circle_id, 'places')) with check (has_perm(circle_id, 'places'));
 
-drop policy if exists hf_select on public.hidden_from;
-drop policy if exists hf_insert on public.hidden_from;
-drop policy if exists hf_delete on public.hidden_from;
-create policy hf_select on public.hidden_from for select using (is_member(circle_id));
-create policy hf_insert on public.hidden_from for insert with check (has_perm(circle_id, 'visibility'));
-create policy hf_delete on public.hidden_from for delete using (has_perm(circle_id, 'visibility'));
+drop policy if exists hf_select on kinpin.hidden_from;
+drop policy if exists hf_insert on kinpin.hidden_from;
+drop policy if exists hf_delete on kinpin.hidden_from;
+create policy hf_select on kinpin.hidden_from for select using (is_member(circle_id));
+create policy hf_insert on kinpin.hidden_from for insert with check (has_perm(circle_id, 'visibility'));
+create policy hf_delete on kinpin.hidden_from for delete using (has_perm(circle_id, 'visibility'));
 
-drop policy if exists ps_own on public.push_subscriptions;
-create policy ps_own on public.push_subscriptions for all
+drop policy if exists ps_own on kinpin.push_subscriptions;
+create policy ps_own on kinpin.push_subscriptions for all
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- Only Heads change roles, permissions and pause locks. Locked members cannot pause.
-create or replace function public.members_guard() returns trigger
-language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.members_guard() returns trigger
+language plpgsql security definer set search_path = kinpin as $$
 declare head boolean;
 begin
   if new.circle_id <> old.circle_id or new.user_id <> old.user_id then
@@ -337,13 +341,13 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists members_guard_trg on public.members;
-create trigger members_guard_trg before update on public.members
-  for each row execute function public.members_guard();
+drop trigger if exists members_guard_trg on kinpin.members;
+create trigger members_guard_trg before update on kinpin.members
+  for each row execute function kinpin.members_guard();
 
 -- Curfews and places must point at things in the same circle.
-create or replace function public.curfews_guard() returns trigger
-language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.curfews_guard() returns trigger
+language plpgsql security definer set search_path = kinpin as $$
 begin
   if not exists (select 1 from members where id = new.member_id and circle_id = new.circle_id)
      or not exists (select 1 from places where id = new.place_id and circle_id = new.circle_id) then
@@ -351,13 +355,13 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists curfews_guard_trg on public.curfews;
-create trigger curfews_guard_trg before insert or update on public.curfews
-  for each row execute function public.curfews_guard();
+drop trigger if exists curfews_guard_trg on kinpin.curfews;
+create trigger curfews_guard_trg before insert or update on kinpin.curfews
+  for each row execute function kinpin.curfews_guard();
 
 -- Hide rules must name two people in the same circle.
-create or replace function public.hidden_guard() returns trigger
-language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.hidden_guard() returns trigger
+language plpgsql security definer set search_path = kinpin as $$
 begin
   if not exists (select 1 from members where id = new.viewer_id and circle_id = new.circle_id)
      or not exists (select 1 from members where id = new.target_id and circle_id = new.circle_id) then
@@ -365,14 +369,14 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists hidden_guard_trg on public.hidden_from;
-create trigger hidden_guard_trg before insert on public.hidden_from
-  for each row execute function public.hidden_guard();
+drop trigger if exists hidden_guard_trg on kinpin.hidden_from;
+create trigger hidden_guard_trg before insert on kinpin.hidden_from
+  for each row execute function kinpin.hidden_guard();
 
 -- ---------- Circle and invite functions ----------
 
-create or replace function public.create_circle(p_name text, p_member_name text, p_color text, p_tz text)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.create_circle(p_name text, p_member_name text, p_color text, p_tz text)
+returns uuid language plpgsql security definer set search_path = kinpin as $$
 declare cid uuid;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
@@ -384,8 +388,8 @@ begin
   return cid;
 end $$;
 
-create or replace function public.create_invite(p_circle uuid, p_role text)
-returns text language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.create_invite(p_circle uuid, p_role text)
+returns text language plpgsql security definer set search_path = kinpin as $$
 declare c text; tries int := 0;
 begin
   if not has_perm(p_circle, 'invite') then raise exception 'You do not have permission to invite people'; end if;
@@ -404,8 +408,8 @@ begin
   end loop;
 end $$;
 
-create or replace function public.preview_invite(p_code text)
-returns json language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.preview_invite(p_code text)
+returns json language plpgsql security definer set search_path = kinpin as $$
 declare inv invites; c circles;
 begin
   select * into inv from invites where code = trim(p_code) and used_at is null
@@ -416,8 +420,8 @@ begin
     'already_member', exists(select 1 from members where circle_id = c.id and user_id = auth.uid()));
 end $$;
 
-create or replace function public.redeem_invite(p_code text, p_name text, p_color text)
-returns uuid language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.redeem_invite(p_code text, p_name text, p_color text)
+returns uuid language plpgsql security definer set search_path = kinpin as $$
 declare inv invites; mine members;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
@@ -438,8 +442,8 @@ begin
   return inv.circle_id;
 end $$;
 
-create or replace function public.leave_circle(p_circle uuid)
-returns void language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.leave_circle(p_circle uuid)
+returns void language plpgsql security definer set search_path = kinpin as $$
 declare me members;
 begin
   select * into me from members where circle_id = p_circle and user_id = auth.uid();
@@ -455,8 +459,8 @@ begin
 end $$;
 
 -- A phone asks for its reporting key once. Only the hash is stored.
-create or replace function public.register_device(p_platform text)
-returns text language plpgsql security definer set search_path = public, extensions as $$
+create or replace function kinpin.register_device(p_platform text)
+returns text language plpgsql security definer set search_path = kinpin, extensions as $$
 declare k text;
 begin
   if auth.uid() is null then raise exception 'Not signed in'; end if;
@@ -468,21 +472,21 @@ end $$;
 
 -- ---------- Alerts ----------
 
-create or replace function public.add_alert(p_circle uuid, p_member uuid, p_kind text, p_msg text,
+create or replace function kinpin.add_alert(p_circle uuid, p_member uuid, p_kind text, p_msg text,
                                             p_lat double precision, p_lng double precision)
-returns void language plpgsql security definer set search_path = public as $$
+returns void language plpgsql security definer set search_path = kinpin as $$
 begin
   insert into alerts(circle_id, member_id, kind, message, lat, lng)
     values (p_circle, p_member, p_kind, p_msg, p_lat, p_lng);
 end $$;
-revoke all on function public.add_alert(uuid, uuid, text, text, double precision, double precision)
+revoke all on function kinpin.add_alert(uuid, uuid, text, text, double precision, double precision)
   from public, anon, authenticated;
 
 -- Called by phones (Android in the background, iPhone while open) with their device key.
-create or replace function public.report_location(
+create or replace function kinpin.report_location(
   p_key text, p_lat double precision, p_lng double precision, p_accuracy real,
   p_speed real, p_heading real, p_battery smallint, p_charging boolean, p_at timestamptz)
-returns json language plpgsql security definer set search_path = public as $$
+returns json language plpgsql security definer set search_path = kinpin as $$
 declare
   uid uuid; m record; prev positions; c circles; pl record; st member_places;
   at timestamptz; spd real; dt double precision; d double precision; inside_now boolean;
@@ -588,8 +592,8 @@ begin
 end $$;
 
 -- SOS, crash, check-in and "I'm OK" from a phone.
-create or replace function public.raise_alert(p_key text, p_kind text, p_lat double precision, p_lng double precision)
-returns int language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.raise_alert(p_key text, p_kind text, p_lat double precision, p_lng double precision)
+returns int language plpgsql security definer set search_path = kinpin as $$
 declare uid uuid; m members; n int := 0; msg text; plname text;
 begin
   uid := device_user(p_key);
@@ -618,8 +622,8 @@ end $$;
 
 -- New alerts for the circles a phone belongs to (Android polls this for notifications).
 -- Pass 0 the first time: you get back the newest id and no alerts.
-create or replace function public.device_alerts(p_key text, p_after bigint)
-returns json language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.device_alerts(p_key text, p_after bigint)
+returns json language plpgsql security definer set search_path = kinpin as $$
 declare uid uuid; last_id bigint;
 begin
   uid := device_user(p_key);
@@ -644,8 +648,8 @@ end $$;
 
 -- ---------- Curfews (checked every 5 minutes) ----------
 
-create or replace function public.check_curfews() returns int
-language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.check_curfews() returns int
+language plpgsql security definer set search_path = kinpin as $$
 declare r record; lt timestamp; n int := 0; ago int;
 begin
   for r in
@@ -675,25 +679,25 @@ begin
   end loop;
   return n;
 end $$;
-revoke all on function public.check_curfews() from public, anon, authenticated;
+revoke all on function kinpin.check_curfews() from public, anon, authenticated;
 
 -- ---------- Function access ----------
-revoke all on function public.create_circle(text, text, text, text) from public, anon;
-revoke all on function public.create_invite(uuid, text) from public, anon;
-revoke all on function public.preview_invite(text) from public, anon;
-revoke all on function public.redeem_invite(text, text, text) from public, anon;
-revoke all on function public.leave_circle(uuid) from public, anon;
-revoke all on function public.register_device(text) from public, anon;
-grant execute on function public.create_circle(text, text, text, text) to authenticated;
-grant execute on function public.create_invite(uuid, text) to authenticated;
-grant execute on function public.preview_invite(text) to authenticated;
-grant execute on function public.redeem_invite(text, text, text) to authenticated;
-grant execute on function public.leave_circle(uuid) to authenticated;
-grant execute on function public.register_device(text) to authenticated;
+revoke all on function kinpin.create_circle(text, text, text, text) from public, anon;
+revoke all on function kinpin.create_invite(uuid, text) from public, anon;
+revoke all on function kinpin.preview_invite(text) from public, anon;
+revoke all on function kinpin.redeem_invite(text, text, text) from public, anon;
+revoke all on function kinpin.leave_circle(uuid) from public, anon;
+revoke all on function kinpin.register_device(text) from public, anon;
+grant execute on function kinpin.create_circle(text, text, text, text) to authenticated;
+grant execute on function kinpin.create_invite(uuid, text) to authenticated;
+grant execute on function kinpin.preview_invite(text) to authenticated;
+grant execute on function kinpin.redeem_invite(text, text, text) to authenticated;
+grant execute on function kinpin.leave_circle(uuid) to authenticated;
+grant execute on function kinpin.register_device(text) to authenticated;
 -- phones call these with their device key, signed in or not
-grant execute on function public.report_location(text, double precision, double precision, real, real, real, smallint, boolean, timestamptz) to anon, authenticated;
-grant execute on function public.raise_alert(text, text, double precision, double precision) to anon, authenticated;
-grant execute on function public.device_alerts(text, bigint) to anon, authenticated;
+grant execute on function kinpin.report_location(text, double precision, double precision, real, real, real, smallint, boolean, timestamptz) to anon, authenticated;
+grant execute on function kinpin.raise_alert(text, text, double precision, double precision) to anon, authenticated;
+grant execute on function kinpin.device_alerts(text, bigint) to anon, authenticated;
 
 -- ---------- Live updates ----------
 do $$
@@ -701,8 +705,8 @@ declare t text;
 begin
   foreach t in array array['positions','alerts','members','places'] loop
     if not exists (select 1 from pg_publication_tables
-                   where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
-      execute format('alter publication supabase_realtime add table public.%I', t);
+                   where pubname = 'supabase_realtime' and schemaname = 'kinpin' and tablename = t) then
+      execute format('alter publication supabase_realtime add table kinpin.%I', t);
     end if;
   end loop;
 exception when others then
@@ -714,19 +718,19 @@ do $$
 begin
   create extension if not exists pg_cron;
   perform cron.unschedule(jobid) from cron.job where jobname = 'kinpin-curfews';
-  perform cron.schedule('kinpin-curfews', '*/5 * * * *', 'select public.check_curfews()');
+  perform cron.schedule('kinpin-curfews', '*/5 * * * *', 'select kinpin.check_curfews()');
 exception when others then
   raise notice 'Curfew schedule not set up (turn on pg_cron under Database > Extensions, then run again): %', sqlerrm;
 end $$;
 
 -- ---------- Push notifications to iPhones (needs the notify Edge Function) ----------
 -- Each new alert pings the notify function, which sends it to everyone else in the circle.
-insert into public.app_secrets(name, value)
+insert into kinpin.app_secrets(name, value)
   values ('notify', json_build_object('secret', encode(extensions.gen_random_bytes(24), 'hex'))::jsonb)
   on conflict (name) do nothing;
 
-create or replace function public.alerts_notify() returns trigger
-language plpgsql security definer set search_path = public as $$
+create or replace function kinpin.alerts_notify() returns trigger
+language plpgsql security definer set search_path = kinpin as $$
 declare s jsonb;
 begin
   select value into s from app_secrets where name = 'notify';
@@ -739,9 +743,9 @@ begin
 exception when others then
   return new;  -- never let a push problem block an alert
 end $$;
-drop trigger if exists alerts_notify_trg on public.alerts;
-create trigger alerts_notify_trg after insert on public.alerts
-  for each row execute function public.alerts_notify();
+drop trigger if exists alerts_notify_trg on kinpin.alerts;
+create trigger alerts_notify_trg after insert on kinpin.alerts
+  for each row execute function kinpin.alerts_notify();
 
 do $$
 begin
@@ -751,6 +755,6 @@ exception when others then
 end $$;
 
 -- The notify function's address. Replace PROJECT_REF if it is still a placeholder.
-update public.app_secrets
-  set value = value || jsonb_build_object('url', 'https://PROJECT_REF.supabase.co/functions/v1/notify')
+update kinpin.app_secrets
+  set value = value || jsonb_build_object('url', 'https://vjtgmkhodzknlratxqeh.supabase.co/functions/v1/kinpin-notify')
   where name = 'notify';

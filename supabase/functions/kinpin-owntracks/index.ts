@@ -1,6 +1,6 @@
-// Kinpin owntracks: receives background location from the free OwnTracks iPhone app (HTTP mode)
+// Kinpin owntracks (deploy as kinpin-owntracks): receives background location from the free OwnTracks iPhone app (HTTP mode)
 // and passes it to report_location, so iPhones share even with the screen off.
-// OwnTracks URL: https://<project>.supabase.co/functions/v1/owntracks?key=<device key>
+// OwnTracks URL: https://<project>.supabase.co/functions/v1/kinpin-owntracks?key=<device key>
 // Deploy with JWT verification OFF. The device key in the URL is what identifies the phone.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -19,6 +19,7 @@ function serverKey(): string {
 }
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, serverKey(), {
+  db: { schema: "kinpin" },
   auth: { persistSession: false, autoRefreshToken: false },
 });
 

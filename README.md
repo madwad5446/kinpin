@@ -26,11 +26,11 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 
 ## One-time server setup
 
-1. **Database:** in Supabase, open **SQL Editor → New query**, paste in `supabase/setup.sql`, and press **Run**.
+1. **Database:** Kinpin shares the Homeroll Supabase project but keeps everything in its own `kinpin` schema. In Supabase, open **SQL Editor → New query**, paste in `supabase/setup.sql`, and press **Run**. Then add `kinpin` under **Project Settings → Data API → Exposed schemas**.
 2. **Anonymous sign-ins:** check that **Authentication → Sign In / Providers → Allow anonymous sign-ins** is on.
 3. **Curfews:** if the SQL run printed a notice about pg_cron, turn on **pg_cron** under **Database → Extensions** and run `setup.sql` again.
-4. **iPhone push:** deploy `supabase/functions/notify/index.ts` as an Edge Function named `notify`, with **Verify JWT** turned off. Turn on **pg_net** under **Database → Extensions** if it is not on.
-5. **iPhone background sharing:** deploy `supabase/functions/owntracks/index.ts` as an Edge Function named `owntracks`, with **Verify JWT** turned off.
+4. **iPhone push:** deploy `supabase/functions/kinpin-notify/index.ts` as an Edge Function named `kinpin-notify`, with **Verify JWT** turned off. Turn on **pg_net** under **Database → Extensions** if it is not on.
+5. **iPhone background sharing:** deploy `supabase/functions/kinpin-owntracks/index.ts` as an Edge Function named `kinpin-owntracks`, with **Verify JWT** turned off.
 6. **GitHub Pages:** **Settings → Pages → Deploy from a branch → main / docs**.
 
 ## How it works
@@ -54,5 +54,5 @@ Every push to `main` that changes `android/` builds a new APK (GitHub Actions). 
 - `docs/`: the web app (map and all screens), used by both iPhone and the Android app
 - `android/`: the Android app: WebView screen, background location service, alerts and crash countdown
 - `supabase/setup.sql`: tables, security rules, alert logic and the curfew schedule
-- `supabase/functions/notify/`: sends alerts as push notifications to iPhones
-- `supabase/functions/owntracks/`: takes background location from the OwnTracks iPhone app
+- `supabase/functions/kinpin-notify/`: sends alerts as push notifications to iPhones
+- `supabase/functions/kinpin-owntracks/`: takes background location from the OwnTracks iPhone app

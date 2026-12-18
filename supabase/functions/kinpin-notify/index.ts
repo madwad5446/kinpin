@@ -1,4 +1,4 @@
-// Kinpin notify: sends each new alert as a push notification to everyone else in the circle.
+// Kinpin notify (deploy as kinpin-notify): sends each new alert as a push notification to everyone else in the circle.
 // Called by the database (alerts_notify trigger) with a shared secret, and by the app for its push key.
 // Deploy with JWT verification OFF. Push signing keys are made on first use and kept in app_secrets.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -28,6 +28,7 @@ function serverKey(): string {
 }
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, serverKey(), {
+  db: { schema: "kinpin" },
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
