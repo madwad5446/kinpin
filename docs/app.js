@@ -341,36 +341,49 @@ async function pickPlace(existing) {
   setTab('map');
   ['#people', '#fab', '#top'].forEach(s => $(s).classList.add('hidden'));
   $('#tabs').classList.add('hidden');
-  $('#map').style.bottom = '0';
-  map.invalidateSize();
+  let icon = existing?.icon || '🏠', radius = existing?.radius_m || 150;
+  const bar = $('#pickBar');
+  bar.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <div style="font-weight:700;flex:1;font-size:15px">Drag the map to put the pin on the place</div>
+      <button class="btn small ghost" id="pkMe">📍 Me</button></div>
+    <input class="in" id="pkName" maxlength="40" placeholder="Name (Home, Work, School…)" value="${esc(existing?.name || '')}">
+    <div class="icons" id="pkIcons" style="margin-top:8px;flex-wrap:nowrap;overflow-x:auto"></div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><span style="font-size:14px;color:var(--soft);white-space:nowrap">Size <b id="pkR"></b></span>
+      <input type="range" id="pkRad" min="50" max="1000" step="25" value="${radius}" style="flex:1"></div>
+    <div class="btns" style="margin-top:10px"><button class="btn ghost" id="pkCancel">Cancel</button><button class="btn" id="pkSave">Save</button></div>`;
+  bar.classList.remove('hidden');
+
+  // Keep the map (and so the circle) above the panel, whatever the screen or keyboard size.
+  let center = null;
+  const fitAbove = () => {
+    const keep = center || map.getCenter();
+    $('#map').style.bottom = Math.max(0, innerHeight - bar.getBoundingClientRect().top + 12) + 'px';
+    map.invalidateSize({ animate: false });
+    map.setView(keep, map.getZoom(), { animate: false });
+  };
+  fitAbove();
   if (existing) map.setView([existing.lat, existing.lng], 16);
   else {
     const me = await myLocation();
     if (me) map.setView([me.lat, me.lng], 16);
   }
-  const ch = $('#crosshair');
-  ch.style.top = (map.getSize().y / 2) + 'px';
-  ch.classList.remove('hidden');
-  let icon = existing?.icon || '🏠', radius = existing?.radius_m || 150;
-  pickCircle = L.circle(map.getCenter(), { radius, color: '#F2545B', weight: 2, fillOpacity: .12 }).addTo(map);
-  const move = () => pickCircle.setLatLng(map.getCenter());
+  pickCircle = L.circle(map.getCenter(), { radius, color: '#F2545B', weight: 3, fillColor: '#F2545B', fillOpacity: .2 }).addTo(map);
+  const pin = L.marker(map.getCenter(), { interactive: false, zIndexOffset: 1000,
+    icon: L.divIcon({ className: '', iconSize: [40, 40], iconAnchor: [20, 40], html: '<div style="font-size:40px;line-height:40px">📍</div>' }) }).addTo(map);
+  const move = () => { center = map.getCenter(); pickCircle.setLatLng(center); pin.setLatLng(center); };
   map.on('move', move);
-  const bar = $('#pickBar');
-  bar.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Move the map to put the pin on the place</div>
-    <input class="in" id="pkName" maxlength="40" placeholder="Name (Home, Work, School…)" value="${esc(existing?.name || '')}">
-    <div class="icons" id="pkIcons" style="margin-top:10px"></div>
-    <label class="f">Circle size: <span id="pkR"></span></label>
-    <input type="range" id="pkRad" min="50" max="1000" step="25" value="${radius}" style="width:100%">
-    <div class="btns"><button class="btn ghost" id="pkCancel">Cancel</button><button class="btn" id="pkSave">Save</button></div>`;
-  bar.classList.remove('hidden');
+  const onResize = () => fitAbove();
+  addEventListener('resize', onResize);
+  $('#pkMe').onclick = async () => { const me = await myLocation(); if (me) map.setView([me.lat, me.lng], 17); else toast('Your location is not available yet'); };
   const icons = $('#pkIcons');
   icons.innerHTML = PLACE_ICONS.map(i => `<button class="${i === icon ? 'on' : ''}">${i}</button>`).join('');
   icons.onclick = e => { const b = e.target.closest('button'); if (!b) return; icon = b.textContent; icons.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
   const showR = () => { $('#pkR').textContent = Math.round(radius * 3.281) + ' ft'; pickCircle.setRadius(radius); };
   $('#pkRad').oninput = e => { radius = +e.target.value; showR(); }; showR();
   const done = () => {
-    map.off('move', move); map.removeLayer(pickCircle); pickCircle = null;
-    ch.classList.add('hidden'); bar.classList.add('hidden'); $('#tabs').classList.remove('hidden');
+    map.off('move', move); removeEventListener('resize', onResize);
+    map.removeLayer(pickCircle); map.removeLayer(pin); pickCircle = null;
+    bar.classList.add('hidden'); $('#tabs').classList.remove('hidden');
     $('#map').style.bottom = ''; map.invalidateSize(); setTab('places');
   };
   $('#pkCancel').onclick = done;
