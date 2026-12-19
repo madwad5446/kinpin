@@ -153,6 +153,19 @@ label.f{display:block;margin:12px 0 4px;font-weight:600;font-size:14px;color:var
 #pickBar{position:fixed;left:12px;right:12px;bottom:calc(12px + var(--safe-b));z-index:26;background:var(--card);
   border-radius:var(--r);padding:14px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
 
+/* ---------- replay ---------- */
+#playBar{position:fixed;left:12px;right:12px;bottom:calc(12px + var(--safe-b));z-index:26;background:var(--card);
+  border-radius:var(--r);padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.2)}
+#playClock{position:fixed;left:50%;top:calc(12px + var(--safe-t));transform:translateX(-50%);z-index:26;background:var(--navy);
+  color:#fff;border-radius:16px;padding:8px 18px;text-align:center;box-shadow:0 6px 20px rgba(0,0,0,.3);min-width:170px}
+#playClock .t{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+#playClock .s{font-size:13px;opacity:.85;white-space:nowrap}
+.chip{flex:none;background:var(--chip);border-radius:999px;padding:7px 12px;font-size:13px;font-weight:700;white-space:nowrap}
+.chip.on{background:var(--navy);color:#fff}
+.playbtn{width:52px;height:52px;border-radius:50%;background:var(--coral);color:#fff;font-size:20px;flex:none;
+  box-shadow:0 3px 10px rgba(242,84,91,.4)}
+.playbtn:disabled{opacity:.4}
+
 /* ---------- welcome ---------- */
 #welcome{position:fixed;inset:0;z-index:80;background:var(--navy);color:#fff;overflow:auto;
   padding:calc(40px + var(--safe-t)) 24px calc(30px + var(--safe-b))}
@@ -206,6 +219,8 @@ label.f{display:block;margin:12px 0 4px;font-weight:600;font-size:14px;color:var
 
 <div id="crosshair" class="hidden">📍</div>
 <div id="pickBar" class="hidden"></div>
+<div id="playBar" class="hidden"></div>
+<div id="playClock" class="hidden"></div>
 
 <div id="welcome" class="hidden"><div class="inner" id="welcomeInner"></div></div>
 <div id="scrim" class="hidden"></div>

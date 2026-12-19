@@ -1,6 +1,6 @@
 // Kinpin service worker: app files from the network when online, from cache when offline,
 // and alerts arrive here as push notifications.
-const CACHE = 'kinpin-v3';
+const CACHE = 'kinpin-v4';
 const SHELL = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './icons/pin.svg'];
 
 self.addEventListener('install', e => {

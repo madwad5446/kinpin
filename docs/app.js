@@ -212,12 +212,158 @@ function personSheet(id) {
     </div>
     ${canTrail(m) ? `<h2 style="margin-left:2px">Trail</h2>
     <div class="btns" style="margin-top:0"><button class="btn ghost" data-trail="1">Today</button><button class="btn ghost" data-trail="7">7 days</button>
-    ${S.trail ? '<button class="btn ghost" data-trail="0">Hide</button>' : ''}</div>` : ''}
+    ${S.trail ? '<button class="btn ghost" data-trail="0">Hide</button>' : ''}</div>
+    <div class="btns"><button class="btn coral" id="replayBtn">▶ Replay their day</button></div>` : ''}
     <div class="btns"><button class="btn" id="dirBtn">Directions</button></div>` : '<div class="empty">No location shared yet.</div>'}
   `, el => {
     el.querySelectorAll('[data-trail]').forEach(b => b.onclick = () => { closeSheet(); showTrail(id, +b.dataset.trail); });
     const d = el.querySelector('#dirBtn'); if (d) d.onclick = () => openUrl(dirUrl);
+    const rb = el.querySelector('#replayBtn'); if (rb) rb.onclick = () => { closeSheet(); startReplay(id); };
   });
+}
+
+// ---------- replay a day ----------
+// Plays someone's trail for one day as an animation, with a clock. Long still periods
+// (at home, at work) are squeezed so the drives take up most of the playback.
+const REPLAY_GAP_CAP = 4 * 60000;        // a still stretch plays back as at most 4 minutes
+const REPLAY_SPEEDS = [1, 5, 15];        // minutes of the day per second of playback
+let R = null;
+
+async function startReplay(id, dayOffset = 0) {
+  const m = memberById(id); if (!m) return;
+  if (R) stopReplay(false);
+  setTab('map');
+  ['#people', '#fab', '#top', '#tabs'].forEach(s => $(s).classList.add('hidden'));
+  if (S.trail) { map.removeLayer(S.trail); S.trail = null; }
+  R = { id, m, day: dayOffset, speed: +(ls.get('kinpin.replaySpeed') || 5), playing: false, v: 0, follow: true, layers: [] };
+
+  const days = [...Array(7)].map((_, i) => {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    return i === 0 ? 'Today' : i === 1 ? 'Yesterday' : d.toLocaleDateString([], { weekday: 'short', month: 'numeric', day: 'numeric' });
+  });
+  const bar = $('#playBar');
+  bar.innerHTML = `
+    <div style="display:flex;gap:6px;overflow-x:auto;padding-bottom:8px">${days.map((d, i) =>
+      `<button class="chip ${i === dayOffset ? 'on' : ''}" data-day="${i}">${d}</button>`).join('')}</div>
+    <div style="display:flex;align-items:center;gap:12px">
+      <button id="rpPlay" class="playbtn" aria-label="Play">▶</button>
+      <input type="range" id="rpSlider" min="0" max="1000" value="0" style="flex:1">
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;margin-top:10px">
+      ${REPLAY_SPEEDS.map((x, i) => `<button class="chip ${x === R.speed ? 'on' : ''}" data-speed="${x}" title="${x} minutes per second">${['🐢 ', '', '🐇 '][i]}${x}×</button>`).join('')}
+      <span style="flex:1"></span>
+      <button class="chip on" id="rpFollow" title="Follow">🎯</button>
+      <button class="chip" id="rpClose">Done</button>
+    </div>`;
+  bar.classList.remove('hidden');
+  $('#playClock').classList.remove('hidden');
+  const fit = () => { $('#map').style.bottom = Math.max(0, innerHeight - bar.getBoundingClientRect().top + 12) + 'px'; map.invalidateSize({ animate: false }); };
+  fit(); R.onResize = fit; addEventListener('resize', fit);
+
+  bar.querySelectorAll('[data-day]').forEach(b => b.onclick = () => startReplay(id, +b.dataset.day));
+  bar.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
+    R.speed = +b.dataset.speed; ls.set('kinpin.replaySpeed', R.speed);
+    bar.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  $('#rpFollow').onclick = () => { R.follow = !R.follow; $('#rpFollow').classList.toggle('on', R.follow); if (R.follow) drawReplay(true); };
+  $('#rpClose').onclick = () => stopReplay(true);
+  $('#rpPlay').onclick = () => replayPlay(!R.playing);
+  const sl = $('#rpSlider');
+  sl.oninput = () => { replayPlay(false); R.v = sl.value / 1000 * R.total; drawReplay(); };
+  R.onDrag = () => { if (R && R.playing && R.follow) { R.follow = false; $('#rpFollow').classList.remove('on'); } };
+  map.on('dragstart', R.onDrag);
+
+  // load the day
+  const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - dayOffset);
+  const to = new Date(from); to.setDate(to.getDate() + 1);
+  $('#playClock').innerHTML = `<div class="t">…</div><div class="s">${esc(m.name)} · loading</div>`;
+  const { data, error } = await sb.from('history').select('lat,lng,speed,recorded_at').eq('member_id', id)
+    .gte('recorded_at', from.toISOString()).lt('recorded_at', to.toISOString()).order('recorded_at').limit(10000);
+  if (!R || R.id !== id || R.day !== dayOffset) return;
+  if (error) { toast(errMsg(error)); return; }
+  if (!data.length) {
+    $('#playClock').innerHTML = `<div class="t">—</div><div class="s">${esc(m.name)} · no trail for ${esc(days[dayOffset].toLowerCase())}</div>`;
+    $('#rpPlay').disabled = true; sl.disabled = true;
+    return;
+  }
+  R.pts = data.map(r => ({ lat: r.lat, lng: r.lng, t: new Date(r.recorded_at).getTime(), speed: r.speed }));
+  R.vt = [0];
+  for (let i = 1; i < R.pts.length; i++) R.vt.push(R.vt[i - 1] + Math.min(R.pts[i].t - R.pts[i - 1].t, REPLAY_GAP_CAP));
+  R.total = Math.max(1, R.vt[R.vt.length - 1]);
+  const ll = R.pts.map(p => [p.lat, p.lng]);
+  R.layers.push(L.polyline(ll, { color: m.color, weight: 4, opacity: .25 }).addTo(map));
+  R.done = L.polyline([], { color: m.color, weight: 5, opacity: .95 }).addTo(map);
+  R.layers.push(R.done);
+  R.marker = L.marker(ll[0], { icon: pinIcon(m, { updated_at: new Date().toISOString() }), zIndexOffset: 2000 }).addTo(map);
+  R.layers.push(R.marker);
+  map.fitBounds(ll, { padding: [40, 40], maxZoom: 16 });
+  // hide the live pins while replaying
+  Object.values(S.markers).forEach(mk => mk.setOpacity(0.25));
+  drawReplay();
+  replayPlay(true);
+}
+
+function replayPlay(on) {
+  if (!R || !R.pts) return;
+  if (on && R.v >= R.total) R.v = 0;
+  R.playing = on;
+  $('#rpPlay').textContent = on ? '❚❚' : '▶';
+  cancelAnimationFrame(R.raf);
+  if (!on) return;
+  let last = performance.now();
+  const step = now => {
+    if (!R || !R.playing) return;
+    R.v = Math.min(R.total, R.v + (now - last) * R.speed * 60);   // speed = minutes of day per second
+    last = now;
+    drawReplay();
+    if (R.v >= R.total) { replayPlay(false); return; }
+    R.raf = requestAnimationFrame(step);
+  };
+  R.raf = requestAnimationFrame(step);
+}
+
+function drawReplay(recenter) {
+  const { pts, vt } = R;
+  let i = 0, lo = 0, hi = vt.length - 1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (vt[mid] <= R.v) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+  const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)];
+  const span = vt[Math.min(i + 1, vt.length - 1)] - vt[i];
+  const f = span > 0 ? Math.min(1, (R.v - vt[i]) / span) : 0;
+  const pos = [a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f];
+  const t = a.t + (b.t - a.t) * f;
+  R.marker.setLatLng(pos);
+  R.done.setLatLngs([...pts.slice(0, i + 1).map(p => [p.lat, p.lng]), pos]);
+  $('#rpSlider').value = Math.round(R.v / R.total * 1000);
+
+  // what they were doing
+  let what = '';
+  const dt = (b.t - a.t) / 1000, moved = distM(a.lat, a.lng, b.lat, b.lng);
+  const mph = (a.speed != null ? a.speed : dt > 0 ? moved / dt : 0) * MS_TO_MPH;
+  const at = S.places.find(p => distM(p.lat, p.lng, pos[0], pos[1]) <= p.radius_m);
+  if (mph >= 10) what = `Driving · ${Math.round(mph)} mph`;
+  else if (at) what = `At ${at.icon} ${at.name}`;
+  else if (mph >= 2) what = 'Moving';
+  else what = 'Stopped';
+  $('#playClock').innerHTML = `<div class="t">${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</div>
+    <div class="s"><span style="color:${esc(R.m.color)}">●</span> ${esc(R.m.name)} · ${esc(what)}</div>`;
+
+  if (R.follow && (recenter || !map.getBounds().pad(-0.2).contains(pos))) map.panTo(pos, { animate: false });
+}
+
+function stopReplay(backToPerson) {
+  if (!R) return;
+  const id = R.id;
+  cancelAnimationFrame(R.raf);
+  R.layers.forEach(l => map.removeLayer(l));
+  removeEventListener('resize', R.onResize);
+  map.off('dragstart', R.onDrag);
+  R = null;
+  Object.values(S.markers).forEach(mk => mk.setOpacity(1));
+  $('#playBar').classList.add('hidden'); $('#playClock').classList.add('hidden');
+  $('#map').style.bottom = '';
+  $('#tabs').classList.remove('hidden');
+  setTab('map');
+  if (backToPerson) personSheet(id);
 }
 
 async function showTrail(id, days) {
