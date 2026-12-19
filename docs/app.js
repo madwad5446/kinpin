@@ -4,6 +4,8 @@
 const sb = supabase.createClient(KINPIN.url, KINPIN.key, { db: { schema: 'kinpin' }, auth: { persistSession: true, autoRefreshToken: true } });
 const NATIVE = window.KinpinAndroid || null;
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const ANDROID_WEB = !window.KinpinAndroid && /Android/i.test(navigator.userAgent);
+const APK_URL = 'https://github.com/madwad5446/kinpin/releases/latest/download/Kinpin.apk';
 const STANDALONE = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 const COLORS = ['#F2545B', '#2E86AB', '#2A9D8F', '#FCA311', '#7B2CBF', '#E76F51', '#3A86FF', '#06A77D', '#D81159', '#5C6B73'];
 const PLACE_ICONS = ['🏠', '🏢', '🏫', '🏋️', '⛪', '🛒', '👵', '⚾', '🌲', '📍'];
@@ -483,6 +485,9 @@ function renderCircle() {
       <div class="row"><div class="ico">🔔</div><div class="grow">Alert notifications<div class="sub" id="pushSub">${'PushManager' in window ? 'Tap to turn on' : (IOS && !STANDALONE ? 'Add Kinpin to your Home Screen first' : 'Not supported here')}</div></div>
         <button class="btn small" id="pushBtn" ${'PushManager' in window ? '' : 'disabled'}>Turn on</button></div>
     </div>
+    ${ANDROID_WEB ? `<div class="note red"><b>This is the web version.</b> It only shares your location while it is open on screen. Install the Kinpin Android app to share in the background.
+      <div class="btns"><a class="btn coral" href="${APK_URL}">Download the Android app</a></div>
+      <div style="margin-top:10px">To keep your spot in this circle: tap <b>Invite someone → Head of Household code</b> here${S.me?.role === 'head' ? '' : ' (or ask a Head for a code)'}, then join with that code in the app using the same name. In the app, remove the old "${esc(S.me?.name || '')}" from Members.</div></div>` : ''}
     ${IOS ? `<div class="card" style="margin-top:12px">
       <button class="row" id="otBtn"><div class="ico">🌙</div><div class="grow">Share with the screen off<div class="sub">${ls.get('kinpin.ot') ? 'Set up with OwnTracks · tap to see steps again' : 'Free, one-time setup with the OwnTracks app'}</div></div><span class="chev">›</span></button></div>
       ${STANDALONE ? '' : '<div class="note">Tap Share ⬆️ then <b>Add to Home Screen</b>, and open Kinpin from there to get alert notifications.</div>'}` : ''}`;
@@ -813,7 +818,7 @@ function refreshShareChip() {
   else if (NATIVE) {
     const ns = nativeStatus();
     if (ns && ns.tracking) { cls = ns.background && !ns.batteryOptimized ? 'on' : 'warn'; t = cls === 'on' ? 'Sharing' : 'Needs setup'; }
-  } else if (S.watchId != null) { cls = 'on'; t = IOS ? 'Sharing while open' : 'Sharing'; }
+  } else if (S.watchId != null) { cls = ANDROID_WEB ? 'warn' : 'on'; t = 'Sharing while open'; }
   chip.className = cls; txt.textContent = t;
 }
 $('#shareDot').onclick = () => setTab('circle');
