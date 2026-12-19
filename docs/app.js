@@ -473,8 +473,9 @@ function renderCircle() {
       ${item(ns.fullScreen !== false, '🚨', 'Crash countdown screen', ns.fullScreen !== false ? 'Allowed' : 'Lets "Are you OK?" show over the lock screen', 'fullscreen')}
     </div>
     <div class="card" style="margin-top:12px">
-      <div class="row"><div class="ico">🚗</div><div class="grow">Crash detection<div class="sub">While driving, a hard impact starts a 30 second "Are you OK?" countdown. No answer alerts your circle.</div></div>
+      <div class="row"><div class="ico">🚗</div><div class="grow">Crash detection<div class="sub">A hard impact at 25+ mph followed by a sudden stop starts a 30 second "Are you OK?" countdown. No answer alerts your circle.</div></div>
         <button class="switch ${ns.crash ? 'on' : ''}" id="crashSw"></button></div>
+      ${ns.crashLog ? `<div class="row" style="align-items:flex-start"><div class="ico">📋</div><div class="grow">Recent crash checks<div class="sub" style="white-space:pre-line">${esc(ns.crashLog)}</div></div></div>` : ''}
       <button class="row" id="crashTest"><div class="ico">🧪</div><div class="grow">Test the countdown<div class="sub">Nothing is sent to your circle</div></div><span class="chev">›</span></button>
     </div>`;
   } else {

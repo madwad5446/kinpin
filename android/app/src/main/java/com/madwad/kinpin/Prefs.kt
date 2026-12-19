@@ -26,6 +26,10 @@ class Prefs(context: Context) {
         get() = p.getLong("lastAlertId", 0L)
         set(v) = p.edit().putLong("lastAlertId", v).apply()
 
+    var crashLog: String
+        get() = p.getString("crashLog", "") ?: ""
+        set(v) = p.edit().putString("crashLog", v).apply()
+
     var lastLat: Double
         get() = java.lang.Double.longBitsToDouble(p.getLong("lastLat", 0L))
         set(v) = p.edit().putLong("lastLat", java.lang.Double.doubleToRawLongBits(v)).apply()

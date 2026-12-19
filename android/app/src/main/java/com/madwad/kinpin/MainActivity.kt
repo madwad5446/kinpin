@@ -191,6 +191,7 @@ class MainActivity : Activity() {
             o.put("batteryOptimized", !pm.isIgnoringBatteryOptimizations(packageName))
             o.put("fullScreen", if (Build.VERSION.SDK_INT >= 34) nm.canUseFullScreenIntent() else true)
             o.put("crash", prefs.crashDetection)
+            o.put("crashLog", prefs.crashLog)
             return o.toString()
         }
 

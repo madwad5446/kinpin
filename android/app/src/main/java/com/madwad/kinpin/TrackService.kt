@@ -28,6 +28,7 @@ import android.os.Looper
 import org.json.JSONObject
 import java.time.Instant
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -51,8 +52,15 @@ class TrackService : Service(), LocationListener, SensorEventListener {
         const val NOTE_TRACK = 1
         const val NOTE_CRASH = 2
 
-        const val CRASH_G = 4.0          // impact strength that counts as a possible crash
-        const val DRIVING_MS = 7f        // about 16 mph
+        const val DRIVING_MS = 7f        // about 16 mph: counts as driving
+        // Crash rules (all must be true): a hard, sustained jolt while going 25+ mph,
+        // not a dropped phone, then the car stops within seconds and stays stopped.
+        const val HIT_G = 3.0            // jolt above normal gravity, in g
+        const val PEAK_G = 5.0           // the jolt must peak at least this hard
+        const val HIT_SAMPLES = 4        // readings above HIT_G in one jolt (about 60+ ms, not a single spike)
+        const val CRASH_MIN_MS = 11.2f   // 25 mph just before the jolt
+        const val STOPPED_MS = 2.5f      // under about 5 mph counts as stopped
+        const val STOP_WITHIN_MS = 8_000L
         const val COUNTDOWN_MS = 30_000L
 
         @Volatile var running = false
@@ -104,6 +112,17 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     private var lastSentAt = 0L
     private var lastFastAt = 0L
     private var impactAt = 0L
+    private var impactLoc: Location? = null
+    private var impactSpeed = 0f
+    private var impactPeak = 0.0
+    private var watching = false             // checking what happens after a jolt
+    private val afterImpact = ArrayList<Location>()
+    private var burstStart = 0L
+    private var lastHigh = 0L
+    private var burstCount = 0
+    private var burstPeak = 0.0
+    private var freefallStart = 0L
+    private var lastFreefall = 0L
     private var crashPending = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -191,8 +210,9 @@ class TrackService : Service(), LocationListener, SensorEventListener {
 
     private fun startLocation() {
         stopLocation()
-        val minTime = if (driving) 5_000L else 20_000L
-        val minDist = if (driving) 10f else 20f
+        // Right after a jolt, ask for a spot every second so we really know if the car stopped.
+        val minTime = if (watching) 1_000L else if (driving) 5_000L else 20_000L
+        val minDist = if (watching) 0f else if (driving) 10f else 20f
         try {
             for (p in providers()) lm.requestLocationUpdates(p, minTime, minDist, this, Looper.getMainLooper())
             listening = true
@@ -249,9 +269,10 @@ class TrackService : Service(), LocationListener, SensorEventListener {
             val dt = (loc.time - prev.time) / 1000f
             if (dt in 3f..120f) speed = prev.distanceTo(loc) / dt
         }
+        if (watching && loc.time >= impactAt - 1_000L) afterImpact.add(loc)
         if (speed != null && speed > DRIVING_MS) lastFastAt = now
         val nowDriving = lastFastAt > 0 && now - lastFastAt < 3 * 60_000L
-        if (nowDriving != driving) {
+        if (nowDriving != driving && !watching) {
             driving = nowDriving
             startLocation()
             setSensor(driving && prefs.crashDetection)
@@ -385,19 +406,81 @@ class TrackService : Service(), LocationListener, SensorEventListener {
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type != Sensor.TYPE_ACCELEROMETER) return
         val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
-        val g = sqrt((x * x + y * y + z * z).toDouble()) / 9.81
+        val total = sqrt((x * x + y * y + z * z).toDouble()) / 9.81   // includes gravity (1 g at rest)
+        val jolt = abs(total - 1.0)
         val now = System.currentTimeMillis()
-        if (g >= CRASH_G && !crashPending && now - impactAt > 60_000L) {
-            impactAt = now
-            handler.postDelayed(impactCheck, 20_000L)
+
+        // A falling phone reads near 0 g; remember it so the landing is not taken for a crash.
+        if (total < 0.35) {
+            if (freefallStart == 0L) freefallStart = now
+            if (now - freefallStart >= 100L) lastFreefall = now
+        } else {
+            freefallStart = 0L
+        }
+
+        if (jolt >= HIT_G) {
+            if (burstStart == 0L || now - lastHigh > 100L) {
+                burstStart = now; burstCount = 0; burstPeak = 0.0
+            }
+            burstCount++
+            lastHigh = now
+            if (jolt > burstPeak) burstPeak = jolt
+            if (burstCount >= HIT_SAMPLES && burstPeak >= PEAK_G) {
+                burstStart = 0L
+                onImpact(burstPeak)
+            }
         }
     }
 
-    /** 20 seconds after a hard hit: if the car has stopped (or we lost the GPS), ask "Are you OK?". */
-    private val impactCheck = Runnable {
+    private fun speedOf(l: Location?): Float = if (l != null && l.hasSpeed()) l.speed else 0f
+
+    private fun onImpact(peak: Double) {
+        val now = System.currentTimeMillis()
+        if (crashPending || watching || now - impactAt < 60_000L) return
+        impactAt = now
+        if (now - lastFreefall < 1_500L) { logCrash(peak, null, "ignored, phone was dropped"); return }
         val l = lastLoc
-        val stopped = l == null || l.time < impactAt || (l.hasSpeed() && l.speed < 3f)
-        if (stopped && prefs.crashDetection) startCrashCountdown()
+        if (l == null || now - l.time > 15_000L || speedOf(l) < CRASH_MIN_MS) {
+            logCrash(peak, l, "ignored, under 25 mph"); return
+        }
+        impactLoc = l
+        impactSpeed = speedOf(l)
+        impactPeak = peak
+        afterImpact.clear()
+        watching = true
+        startLocation()
+        handler.removeCallbacks(impactCheck)
+        handler.postDelayed(impactCheck, 15_000L)
+    }
+
+    /** 15 seconds after a hard jolt at speed: only a real, quick stop that lasts counts as a crash. */
+    private val impactCheck = Runnable {
+        watching = false
+        startLocation()
+        val fixes = ArrayList(afterImpact)
+        afterImpact.clear()
+        val start = impactLoc
+        if (fixes.isEmpty() || start == null) {
+            logCrash(impactPeak, start, "ignored, no GPS after the jolt")
+            return@Runnable
+        }
+        val stoppedQuickly = fixes.any { it.time - impactAt <= STOP_WITHIN_MS && it.hasSpeed() && it.speed <= STOPPED_MS }
+        val last = fixes.last()
+        val stillStopped = last.hasSpeed() && last.speed <= STOPPED_MS && last.distanceTo(start) < 150f
+        if (stoppedQuickly && stillStopped && prefs.crashDetection) {
+            logCrash(impactPeak, start, "asked Are you OK?")
+            startCrashCountdown()
+        } else {
+            logCrash(impactPeak, start, "ignored, kept driving")
+        }
+    }
+
+    /** Keeps the last few crash checks so they can be seen under Circle > This phone. */
+    private fun logCrash(peak: Double, at: Location?, result: String) {
+        val t = java.text.SimpleDateFormat("MMM d h:mm a", java.util.Locale.US).format(java.util.Date())
+        val mph = Math.round(speedOf(at) * 2.23694f)
+        val line = "$t: %.1f g at $mph mph, $result".format(java.util.Locale.US, peak)
+        prefs.crashLog = (listOf(line) + prefs.crashLog.split("\n").filter { it.isNotBlank() }).take(5).joinToString("\n")
     }
 
     private fun startCrashCountdown() {
